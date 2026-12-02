@@ -71,3 +71,13 @@ threads = 0                # 0 = all cores (default). Attempt 2 (4 threads): no 
 [voice.tts.piper]
 
 voice = "en_GB-alan-medium"
+
+[voice.ptt]
+# Push-to-talk (python -m jarvis --voice): Enter = start speaking, Enter = stop.
+# Gate measured in step 4.1 (loudest 50 ms): empty recordings -54 to -36 dB, live speech -38 to -30 dB,
+# test set -27 to -18 dB. Speech and noise overlap, so the level gate only catches real silence;
+# the STT decides the rest (an empty transcript is ignored too).
+min_audio_s = 0.4          # shorter = Enter pressed twice by accident
+min_level_db = -45.0       # loudest 50 ms below this = nothing was said (muted mic, double Enter)
+greeting = "At your service, sir."
+keep_display_on = true     # caffeinate -di, as in step 3.5; false = caffeinate -i (the screen may sleep)

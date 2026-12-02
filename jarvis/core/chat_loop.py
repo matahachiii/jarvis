@@ -5,9 +5,14 @@ Type a message and Jarvis streams his answer back, word by word. When a request
 needs a tool, the call is shown dimmed; "confirm" tools ask y/n first (default no).
 Commands start with "/" (type /help). Ctrl+C stops an answer; at the prompt it quits.
 Every session is saved as a JSONL transcript in logs/, with one "tool" line per tool call.
+
+The voice loop (jarvis/core/voice_loop.py, `python -m jarvis --voice`) reuses answer(),
+handle_command(), create_conversation() and start_brain() from this file, so text and
+voice run exactly the same turn: answer() only gets an extra Speaker in voice mode.
 """
 
 import readline  # noqa: F401  (importing it is enough: input() gets arrow-key history and line editing)
+import time
 
 from jarvis.brain import create_brain
 from jarvis.core.agent import run_turn
@@ -125,9 +130,57 @@ def print_tools(tools: ToolRegistry) -> None:
         print(f"  {tool_name:<14} [{t.risk}]  {t.description}")
 
 
-def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, log: SessionLog) -> None:
-    """Run one turn (tool rounds + streamed final answer), store it and log it."""
+def handle_command(user_text: str, brain, conversation: Conversation, tools: ToolRegistry,
+                   log: SessionLog) -> bool:
+    """Run a /command typed at the prompt. Returns False when sir wants to quit."""
+    command = user_text.lower()
+    if command in ("/exit", "/quit"):
+        return False
+    if command == "/help":
+        print(HELP)
+    elif command == "/tools":
+        print_tools(tools)
+    elif command == "/reset":
+        conversation.reset()
+        log.log("event", "reset")
+        print("  Conversation cleared.")
+    elif command == "/stats":
+        print_stats(brain, conversation, tools)
+    else:
+        print(f"  Unknown command: {user_text}. Type /help.")
+    return True
+
+
+def _silence(speaker) -> None:
+    """Voice mode: stop speaking at once (always the FIRST thing to do when a turn goes wrong)."""
+    if speaker is not None:
+        speaker.stop()
+
+
+def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, log: SessionLog,
+           speaker=None, heard_at: float | None = None) -> dict | None:
+    """
+    Run one turn (tool rounds + streamed final answer), store it and log it.
+
+    Voice mode: pass a NEW Speaker (one per answer). The answer is then printed AND spoken,
+    sentence by sentence while the model is still writing. heard_at = time.perf_counter() at the
+    moment sir finished asking (the key release), so the log gets release_to_audio_s.
+    Returns the speech stats in voice mode, None in text mode or when the turn failed.
+    """
     out = TerminalOutput(name)
+    marks = {}   # first_text: when the first text came; speech_error: the audio failed mid-answer
+
+    def on_text(piece: str) -> None:
+        out.text(piece)
+        if speaker is None or "speech_error" in marks:
+            return
+        if piece.strip() and "first_text" not in marks:
+            marks["first_text"] = time.perf_counter()
+        try:
+            speaker.feed(piece)
+        except Exception as error:     # e.g. the audio output can't be opened: keep the text going
+            marks["speech_error"] = error
+            speaker.stop()
 
     def on_tool_result(tool_name, args, result):
         out.tool_result(tool_name, args, result)
@@ -136,26 +189,29 @@ def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, lo
 
     try:
         turn = run_turn(brain, conversation, tools, confirm=ask_confirmation,
-                        on_text=out.text, on_tool_call=out.tool_call, on_tool_result=on_tool_result)
+                        on_text=on_text, on_tool_call=out.tool_call, on_tool_result=on_tool_result)
         out.end_line()
     except KeyboardInterrupt:
+        _silence(speaker)
         out.text(" [interrupted]")
         out.end_line()
         conversation.undo_last_user()  # forget the unfinished turn, including half-done tool calls
         log.log("event", "answer interrupted")
-        return
+        return None
     except ConnectionError:
+        _silence(speaker)
         out.end_line()
         print(f"  Lost the connection to the brain. {OLLAMA_HINT}")
         conversation.undo_last_user()
         log.log("event", "brain connection lost")
-        return
+        return None
     except Exception as error:
+        _silence(speaker)
         out.end_line()
         print(f"  Brain error: {error}")
         conversation.undo_last_user()
         log.log("event", f"brain error: {error}")
-        return
+        return None
 
     if turn.stats.get("done_reason") == "length":
         print("  [cut off: the answer reached max_tokens]")
@@ -167,32 +223,69 @@ def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, lo
     extra = {"stats": turn.stats}
     if turn.text != turn.raw:
         extra["raw"] = turn.raw  # keep the original when the safety net had to step in
+
+    speech, speech_event = None, None
+    if speaker is not None:
+        if "speech_error" in marks:
+            speech_event = f"speech error: {marks['speech_error']}"
+            print(f"  Speech error: {marks['speech_error']}")
+        else:
+            try:
+                speaker.finish()                   # speak the rest, wait until it has been played
+            except KeyboardInterrupt:              # Control+C while he is still talking: the answer is
+                speaker.stop()                     # complete and on screen, so the turn stays in history
+                print(f"{DIM}  [speech stopped]{RESET}")
+                speech_event = "speech interrupted"
+            except RuntimeError as error:          # TTS failed: the text is still on screen
+                speech_event = f"speech error: {error}"
+                print(f"  Speech error: {error}")
+        speech = dict(speaker.stats)
+        speech["release_to_audio_s"] = None        # key release -> first sound (the step 6 number)
+        if heard_at is not None and "first_text" in marks and speech.get("first_audio_s") is not None:
+            speech["release_to_audio_s"] = marks["first_text"] - heard_at + speech["first_audio_s"]
+        speech = {key: round(value, 3) if isinstance(value, float) else value for key, value in speech.items()}
+        extra["speech"] = speech
     log.log("assistant", turn.text, **extra)
+    if speech_event:
+        log.log("event", speech_event)
+    return speech
 
 
-def main() -> None:
-    config = load_config()
-    name = config["jarvis"]["name"]
+def create_conversation(config: dict) -> Conversation:
+    """A fresh conversation with the personality and the example turns (same for text and voice)."""
     brain_cfg = config["brain"]
-    brain = create_brain(config)
-    conversation = Conversation(
+    return Conversation(
         load_system_prompt(config),
         context_length=brain_cfg.get("context_length", 4096),
         max_tokens=brain_cfg.get("max_tokens", 512),
         examples=example_turns(),
     )
 
-    print(f"Starting {name} ({brain.name}, {len(registry.names)} tools)...")
+
+def start_brain(brain, conversation: Conversation, tools: ToolRegistry) -> bool:
+    """Warm up the brain with the same tools as run_turn sends. False (with a message) if it failed."""
     try:
-        brain.warm_up(conversation.messages, tools=registry.schemas() or None)  # same tools as run_turn sends
+        brain.warm_up(conversation.messages, tools=tools.schemas() or None)
     except ConnectionError:
         print(f"Can't reach the brain. {OLLAMA_HINT}")
-        return
+        return False
     except KeyboardInterrupt:
         print()
-        return
+        return False
     except Exception as error:
         print(f"Brain error during start-up: {error}")
+        return False
+    return True
+
+
+def main() -> None:
+    config = load_config()
+    name = config["jarvis"]["name"]
+    brain = create_brain(config)
+    conversation = create_conversation(config)
+
+    print(f"Starting {name} ({brain.name}, {len(registry.names)} tools)...")
+    if not start_brain(brain, conversation, registry):
         return
 
     log = SessionLog()
@@ -209,21 +302,8 @@ def main() -> None:
         if not user_text:
             continue
         if user_text.startswith("/"):
-            command = user_text.lower()
-            if command in ("/exit", "/quit"):
+            if not handle_command(user_text, brain, conversation, registry, log):
                 break
-            elif command == "/help":
-                print(HELP)
-            elif command == "/tools":
-                print_tools(registry)
-            elif command == "/reset":
-                conversation.reset()
-                log.log("event", "reset")
-                print("  Conversation cleared.")
-            elif command == "/stats":
-                print_stats(brain, conversation, registry)
-            else:
-                print(f"  Unknown command: {user_text}. Type /help.")
             continue
 
         conversation.add_user(user_text)

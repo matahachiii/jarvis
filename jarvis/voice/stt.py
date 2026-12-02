@@ -9,6 +9,7 @@ Both engines were tested in the Phase 3 step 1 benchmark (bench_stt.py):
 Microphone checkpoint:  python -m jarvis.voice.stt
 """
 
+import os
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -62,6 +63,9 @@ class FasterWhisperSTT(STT):
 
     def __init__(self, settings: dict):
         super().__init__(settings)
+        # ctranslate2 logs "Tip: experimental MPS backend ..." as a warning when the model loads (step 4.1).
+        # -1 = errors only. To see its warnings again:  CT2_VERBOSE=0 python -m jarvis --voice
+        os.environ.setdefault("CT2_VERBOSE", "-1")
         from faster_whisper import WhisperModel  # imported here: only needed when this engine is chosen
 
         self.model_name = settings.get("model", "base.en")
