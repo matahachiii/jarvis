@@ -107,6 +107,7 @@ class KokoroTTS(TTS):
         self.lang = settings.get("lang", "en-gb")
         self.speed = float(settings.get("speed", 1.0))
         self.lean = bool(settings.get("lean", True))
+        self.threads = int(settings.get("threads", 0))   # 0 = ONNX Runtime default (all cores); lean only
         for path in (self.model_path, self.voices_path):
             if not path.exists():
                 raise RuntimeError(f"Missing {path}. Download it with:  curl -L -o {path} {KOKORO_URL}{path.name}")
@@ -119,6 +120,8 @@ class KokoroTTS(TTS):
             options = ort.SessionOptions()
             options.enable_cpu_mem_arena = False   # the big RAM saver (step 1.4, attempt 2)
             options.enable_mem_pattern = False
+            if self.threads:
+                options.intra_op_num_threads = self.threads   # step 3.5 attempt 2: leave CPU for the brain
             session = ort.InferenceSession(str(self.model_path), sess_options=options,
                                            providers=["CPUExecutionProvider"])
             self.kokoro = Kokoro.from_session(session, str(self.voices_path))
@@ -127,7 +130,8 @@ class KokoroTTS(TTS):
 
     @property
     def name(self) -> str:
-        return f"kokoro/{self.voice}" + (" (lean)" if self.lean else "")
+        extra = (f"lean, {self.threads} threads" if self.threads else "lean") if self.lean else ""
+        return f"kokoro/{self.voice}" + (f" ({extra})" if extra else "")
 
     @property
     def sample_rate(self) -> int:

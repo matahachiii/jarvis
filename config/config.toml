@@ -67,6 +67,7 @@ voice = "bm_george"        # other British male voices in the same file: bm_lewi
 lang = "en-gb"
 speed = 1.0
 lean = true                # ONNX Runtime without memory arena: 366 -> 114 MB, a bit slower
-
+threads = 0                # 0 = all cores (default). Attempt 2 (4 threads): no gain (median 0.84 vs 0.80 s)
 [voice.tts.piper]
+
 voice = "en_GB-alan-medium"

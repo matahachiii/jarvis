@@ -2,7 +2,7 @@
 Speaker: speak a streamed answer sentence by sentence, WHILE the model is still writing.
 
     run_turn --on_text(chunk)--> Speaker.feed()
-      SentenceSplitter: chunks -> complete sentences (the first one may be cut at a comma)
+      SentenceSplitter: chunks -> pieces (whole sentences; the first ~12 words in smaller pieces)
       -> text queue -> synthesis thread: normalize_for_speech() + tts.synthesize()
       -> audio buffer -> OutputStream callback (sounddevice asks for ~20 ms of audio at a time)
 
@@ -30,40 +30,53 @@ from jarvis.voice.normalize import normalize_for_speech
 # A full stop after these words is not the end of a sentence
 ABBREVIATIONS = {"mr.", "mrs.", "ms.", "dr.", "st.", "vs.", "e.g.", "i.e.", "approx.", "no."}
 _SENTENCE_END = re.compile(r"[.!?]+[\"'”’)\]]*(?=\s)|\n")   # ". " / "?! " / '." ' / a new line
-_COMMA = re.compile(r",(?=\s)")
+_SOFT_BREAK = re.compile(r"[,;:](?=\s)|[—–]")                  # cut AFTER a comma, ; : or a dash
+_CONJUNCTION = re.compile(r"\s(?=(?:and|but|because|so|which|that)\s)")   # cut BEFORE these words
+_WORD = re.compile(r"[A-Za-z0-9]")
 _CLOSERS = "\"'”’)]"
+
+
+def count_words(text: str) -> int:
+    """Words with at least one letter or digit ("sir —" is 1 word)."""
+    return sum(1 for token in text.split() if _WORD.search(token))
 
 
 class SentenceSplitter:
     """
-    Turns streamed text chunks into complete sentences (like StreamCleaner turns them into complete words).
+    Turns streamed text chunks into pieces to speak (like StreamCleaner turns them into complete words).
 
     A sentence ends at . ! or ? followed by a space, or at a new line. Not after an abbreviation
     ("Mr. Smith") and not inside a number ("3.5": no space after the point).
-    Latency trick: only the FIRST piece of an answer may also end at a comma, if at least
-    `first_comma_words` words come before it ("Spotify is now paused," is spoken while the
-    model is still writing the rest of the sentence; "Certainly, sir." is not cut).
+
+    Latency trick (step 3.5, attempt 1): the first `soft_words` words of an answer are cut into
+    smaller pieces: after a comma, ; : or a dash, and before and/but/because/so/which/that, with at
+    least `min_words` words per piece. The first sound then comes after a few words instead of after
+    a whole sentence, and every next piece is synthesized while the previous one plays.
+        "An ETF, or exchange-traded fund, is a type of investment fund that is traded ..."
+        -> "An ETF," / "or exchange-traded fund," / "is a type of investment fund" / "that is traded ..."
+    Measured before (3.5 run 1): a first sentence of 18 words without a usable comma -> 2.4 s to first audio.
     A run-on text without any punctuation is cut after `max_chars`, so speech never waits forever.
     """
 
-    def __init__(self, first_comma_words: int = 4, max_chars: int = 300):
-        self.first_comma_words = first_comma_words
+    def __init__(self, soft_words: int = 12, min_words: int = 2, max_chars: int = 300):
+        self.soft_words = soft_words
+        self.min_words = min_words
         self.max_chars = max_chars
         self._buffer = ""
-        self._first = True
+        self._words_done = 0       # words already sent out in earlier pieces of this answer
 
     def feed(self, chunk: str) -> list[str]:
-        """Add a chunk; return the sentences that are complete now (often none, sometimes several)."""
+        """Add a chunk; return the pieces that are ready now (often none, sometimes several)."""
         self._buffer += chunk
-        sentences = []
+        pieces = []
         while True:
             cut = self._next_cut()
             if cut is None:
-                return sentences
+                return pieces
             piece, self._buffer = self._buffer[:cut].strip(), self._buffer[cut:]
             if piece:
-                sentences.append(piece)
-                self._first = False
+                pieces.append(piece)
+                self._words_done += count_words(piece)
 
     def flush(self) -> list[str]:
         """Return whatever is left at the end of the answer (a last sentence without a full stop)."""
@@ -80,10 +93,15 @@ class SentenceSplitter:
                     continue
             cuts.append(match.end())
             break
-        if self._first:
-            for match in _COMMA.finditer(self._buffer):
-                if len(self._buffer[:match.start()].split()) >= self.first_comma_words:
-                    cuts.append(match.end())
+        if self._words_done < self.soft_words:
+            soft = sorted([m.end() for m in _SOFT_BREAK.finditer(self._buffer)]
+                          + [m.start() for m in _CONJUNCTION.finditer(self._buffer)])
+            for cut in soft:
+                words = count_words(self._buffer[:cut])
+                if self._words_done + words > self.soft_words:
+                    break                    # later cuts are only further away
+                if words >= self.min_words:
+                    cuts.append(cut)
                     break
         if cuts:
             return min(cuts)
@@ -106,13 +124,13 @@ class Speaker:
 
     def __init__(self, tts, stream_factory: Callable | None = None,
                  normalize: Callable[[str], str] = normalize_for_speech,
-                 first_comma_words: int = 4, block_s: float = 0.02):
+                 soft_words: int = 12, min_words: int = 2, block_s: float = 0.02):
         self.tts = tts
         self.sample_rate = tts.sample_rate
         self._normalize = normalize
         self._stream_factory = stream_factory or _sounddevice_stream
         self._blocksize = int(self.sample_rate * block_s)
-        self._splitter = SentenceSplitter(first_comma_words)
+        self._splitter = SentenceSplitter(soft_words, min_words)
 
         self._texts = queue.Queue()      # sentences waiting for synthesis (None = the thread must end)
         self._lock = threading.Lock()    # protects everything below that two threads touch
@@ -130,6 +148,7 @@ class Speaker:
         self._t_first_sentence = None
         self._t_first_audio = None
         self._gap_s = 0.0                # silence while waiting for audio in the middle of an answer
+        self._stream_open_s = None       # time spent opening the audio stream (macOS can hang here)
 
         self._worker = threading.Thread(target=self._synthesis_loop, daemon=True)
         self._worker.start()
@@ -186,6 +205,7 @@ class Speaker:
             "first_audio_s": since_first_text(self._t_first_audio),        # first text chunk -> first sound
             "first_sentence_s": since_first_text(self._t_first_sentence),  # waiting for the model's first sentence
             "first_tts_s": self.sentences[0]["tts_s"] if self.sentences else None,
+            "stream_open_s": self._stream_open_s,
             "gap_s": self._gap_s,
             "sentences": len(self.sentences),
             "tts_s": sum(s["tts_s"] for s in self.sentences),
@@ -206,9 +226,11 @@ class Speaker:
             return self._pending == 0 and not self._chunks
 
     def _open_stream(self) -> None:
+        start = time.perf_counter()
         self._stream = self._stream_factory(samplerate=self.sample_rate, channels=1, dtype="float32",
                                             blocksize=self._blocksize, latency="low", callback=self._callback)
         self._stream.start()
+        self._stream_open_s = time.perf_counter() - start
 
     def _close(self, abort: bool = False) -> None:
         if self._closed:

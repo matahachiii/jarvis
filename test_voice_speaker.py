@@ -41,7 +41,7 @@ class TestSentenceSplitter(unittest.TestCase):
                          ["Shall I?", "Yes!", "Done", "Next line"])
 
     def test_no_cut_inside_numbers_or_after_abbreviations(self):
-        self.assertEqual(split_stream(["Pi is 3.14 ", "and Mr. Smith ", "agrees. ", "Fine."]),
+        self.assertEqual(split_stream(["Pi is 3.14 ", "and Mr. Smith ", "agrees. ", "Fine."], soft_words=0),
                          ["Pi is 3.14 and Mr. Smith agrees.", "Fine."])
         self.assertEqual(split_stream(["Fruit, e.g. apples. ", "Good."]),
                          ["Fruit, e.g. apples.", "Good."])
@@ -50,16 +50,40 @@ class TestSentenceSplitter(unittest.TestCase):
         self.assertEqual(split_stream(['He said "Hello." ', "Then he left."]),
                          ['He said "Hello."', "Then he left."])
 
-    def test_first_piece_may_end_at_a_comma(self):
-        sentences = split_stream(["Spotify is now paused, ", "and the volume is at forty, ", "sir. ", "Done."])
-        self.assertEqual(sentences, ["Spotify is now paused,", "and the volume is at forty, sir.", "Done."])
-
     def test_short_first_comma_is_not_cut(self):
         self.assertEqual(split_stream(["Certainly, sir. ", "Done."]), ["Certainly, sir.", "Done."])
 
-    def test_first_comma_rule_can_be_switched_off(self):
-        self.assertEqual(split_stream(["Spotify is now paused, and done."], first_comma_words=10**6),
+    def test_start_of_answer_is_cut_into_small_pieces(self):
+        # real qwen3 answer from step 3.5 run 1 (first audio 1.08-1.20 s with whole sentences)
+        answer = "An ETF, or exchange-traded fund, is a type of investment fund that is traded on stock exchanges, much like shares."
+        self.assertEqual(split_stream([w + " " for w in answer.split(" ")]),
+                         ["An ETF,", "or exchange-traded fund,", "is a type of investment fund",
+                          "that is traded on stock exchanges, much like shares."])
+
+    def test_cut_before_a_conjunction(self):
+        # real qwen3 answer from step 3.5 run 1: 18 words without a usable comma -> 2.4 s to first audio
+        answer = "Sir, the sky appears blue because molecules in the atmosphere scatter blue light more than other colours."
+        self.assertEqual(split_stream([w + " " for w in answer.split(" ")]),
+                         ["Sir, the sky appears blue",
+                          "because molecules in the atmosphere scatter blue light more than other colours."])
+
+    def test_dashes_and_colons_are_soft_breaks(self):
+        self.assertEqual(split_stream(["Octopuses have three hearts, sir — two pump blood to the gills, and one pumps it on."]),
+                         ["Octopuses have three hearts,", "sir — two pump blood to the gills,", "and one pumps it on."])
+        self.assertEqual(split_stream(["Try the Pomodoro technique, sir: work for twenty-five minutes, then rest."]),
+                         ["Try the Pomodoro technique,", "sir: work for twenty-five minutes,", "then rest."])
+
+    def test_no_soft_cuts_after_the_first_words(self):
+        sentence = "One two three four five six seven eight nine ten eleven twelve thirteen, fourteen and fifteen."
+        self.assertEqual(split_stream([sentence]), [sentence])
+
+    def test_soft_cuts_can_be_switched_off(self):
+        self.assertEqual(split_stream(["Spotify is now paused, and done."], soft_words=0),
                          ["Spotify is now paused, and done."])
+
+    def test_commas_inside_numbers_are_not_breaks(self):
+        self.assertEqual(split_stream(["It costs 1,234 euros, sir."]), ["It costs 1,234 euros,", "sir."])
+        self.assertEqual(split_stream(["About 1,234 people."]), ["About 1,234 people."])
 
     def test_run_on_text_is_cut(self):
         sentences = split_stream(["word " * 100], max_chars=50)
@@ -157,6 +181,7 @@ class TestSpeaker(unittest.TestCase):
         np.testing.assert_allclose(played[played != 0], expected)   # silence only between and after
         self.assertEqual(stats["sentences"], 3)
         self.assertIsNotNone(stats["first_audio_s"])
+        self.assertIsNotNone(stats["stream_open_s"])
         self.assertFalse(stats["stopped"])
         self.assertTrue(streams[0].closed)
         self.assertFalse(streams[0].aborted)
