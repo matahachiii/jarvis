@@ -15,6 +15,9 @@ Sentence 2 is synthesized while sentence 1 is playing. One Speaker per answer (l
     except KeyboardInterrupt:
         speaker.stop()                # silence at once, drop everything not played yet
 
+drain() (step 5) speaks what was fed so far and waits, but keeps the answer open: used before
+the microphone listens for a voice confirmation in the middle of an answer.
+
 Checkpoint (speaks out loud, no LLM):  python -m jarvis.voice.speaker
 """
 
@@ -138,6 +141,7 @@ class Speaker:
         self._pos = 0                    # how far the first chunk has been played
         self._pending = 0                # sentences queued or being synthesized
         self._finishing = False          # finish() was called: no more text will come
+        self._paused = False             # drain() is done: silence now is a pause, not a gap
         self._stopped = False
         self._closed = False
         self._error = None
@@ -158,6 +162,8 @@ class Speaker:
         """on_text callback for run_turn: add a streamed chunk; complete sentences go to synthesis."""
         if self._stopped or self._closed or not chunk:
             return
+        if chunk.strip():
+            self._paused = False         # text again after drain(): silence counts as a gap again
         if self._t_first_text is None and chunk.strip():
             self._t_first_text = time.perf_counter()
             self._open_stream()          # opening overlaps with the first synthesis
@@ -179,6 +185,24 @@ class Speaker:
         if self._error is not None:
             raise RuntimeError(f"TTS failed: {self._error}") from self._error
         return self.stats
+
+    def drain(self, timeout_s: float = 60) -> None:
+        """
+        Speak everything fed so far and wait until it has been PLAYED, but keep the answer open:
+        more text may follow (e.g. the answer after a tool ran). Used before the microphone opens
+        for a voice confirmation (step 5), so the mic never hears Jarvis himself.
+        The silence after drain() is not counted as a gap. An error stays stored for finish().
+        """
+        if self._stopped or self._closed:
+            return
+        for sentence in self._splitter.flush():
+            self._queue(sentence)
+        deadline = time.perf_counter() + timeout_s
+        while self._error is None and not self._done() and time.perf_counter() < deadline:
+            time.sleep(0.01)             # small sleeps: Control+C still works while we wait
+        self._paused = True
+        if self._stream is not None and self._t_first_audio is not None:
+            time.sleep(getattr(self._stream, "latency", 0) or 0)   # let the last block reach the speaker
 
     def stop(self) -> None:
         """Interrupt: silence at once, forget every sentence that was not played yet."""
@@ -286,7 +310,8 @@ class Speaker:
             if filled and self._t_first_audio is None:
                 self._t_first_audio = time.perf_counter()
             answer_busy = not (self._finishing and self._pending == 0 and not self._chunks)
-            if filled < frames and self._t_first_audio is not None and answer_busy and not self._stopped:
+            if (filled < frames and self._t_first_audio is not None and answer_busy and not self._stopped
+                    and not self._paused):
                 self._gap_s += (frames - filled) / self.sample_rate
         out[filled:] = 0.0               # silence for the rest of this block
 

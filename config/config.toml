@@ -81,3 +81,4 @@ min_audio_s = 0.4          # shorter = Enter pressed twice by accident
 min_level_db = -45.0       # loudest 50 ms below this = nothing was said (muted mic, double Enter)
 greeting = "At your service, sir."
 keep_display_on = true     # caffeinate -di, as in step 3.5; false = caffeinate -i (the screen may sleep)
+confirm_max_s = 6.0        # voice confirmation: listening starts after the question; Enter or this many s = stop

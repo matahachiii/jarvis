@@ -8,7 +8,8 @@ Every session is saved as a JSONL transcript in logs/, with one "tool" line per 
 
 The voice loop (jarvis/core/voice_loop.py, `python -m jarvis --voice`) reuses answer(),
 handle_command(), create_conversation() and start_brain() from this file, so text and
-voice run exactly the same turn: answer() only gets an extra Speaker in voice mode.
+voice run exactly the same turn: answer() only gets an extra Speaker and a voice
+confirmation (instead of the typed y/N below) in voice mode.
 """
 
 import readline  # noqa: F401  (importing it is enough: input() gets arrow-key history and line editing)
@@ -158,13 +159,14 @@ def _silence(speaker) -> None:
 
 
 def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, log: SessionLog,
-           speaker=None, heard_at: float | None = None) -> dict | None:
+           speaker=None, heard_at: float | None = None, confirm=None) -> dict | None:
     """
     Run one turn (tool rounds + streamed final answer), store it and log it.
 
     Voice mode: pass a NEW Speaker (one per answer). The answer is then printed AND spoken,
     sentence by sentence while the model is still writing. heard_at = time.perf_counter() at the
     moment sir finished asking (the key release), so the log gets release_to_audio_s.
+    confirm: function(tool, args) -> bool for "confirm" tools; default = the typed y/N (text mode).
     Returns the speech stats in voice mode, None in text mode or when the turn failed.
     """
     out = TerminalOutput(name)
@@ -187,8 +189,11 @@ def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, lo
         # Logged at once: the action really happened, even if the turn fails or is interrupted later
         log_tool_run(log, tools, tool_name, args, result)
 
+    if confirm is None:
+        confirm = ask_confirmation     # text mode: the typed y/N
+
     try:
-        turn = run_turn(brain, conversation, tools, confirm=ask_confirmation,
+        turn = run_turn(brain, conversation, tools, confirm=confirm,
                         on_text=on_text, on_tool_call=out.tool_call, on_tool_result=on_tool_result)
         out.end_line()
     except KeyboardInterrupt:

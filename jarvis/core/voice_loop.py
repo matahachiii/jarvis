@@ -11,8 +11,14 @@ text = a typed question with a spoken answer.
 
 Recordings that are too short or silent never reach the brain (check_recording(), limits in
 config.toml [voice.ptt]); an empty transcript is ignored too.
-Control+C: while recording = cancel that recording; while Jarvis answers = stop the answer
-(silence first); at the prompt = quit. Confirmations are still typed y/N (voice: step 5).
+Control+C: while recording = cancel that recording; while Jarvis answers (or asks a confirmation)
+= stop the answer (silence first); at the prompt = quit.
+
+Voice confirmation (step 5, VoiceConfirmation): before a "confirm" tool runs, Jarvis first finishes
+what he was saying (Speaker.drain(): the mic must never hear him), asks a fixed question ("Shall I
+quit Notes, sir?"), then listens AT ONCE: Enter = stop, or it stops by itself after confirm_max_s.
+Only a clear yes (jarvis/voice/confirm.py, decided by code, never by the LLM) runs the tool;
+no, doubt, silence, too short, an empty transcript or any error = NO.
 The Mac is kept awake with caffeinate while voice Jarvis runs: in step 3.5 an answer took 6.4 s
 instead of 0.8 s when the screen went black.
 
@@ -20,6 +26,7 @@ Run it in Terminal.app (the Microphone permission is granted to Terminal).
 """
 
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -30,6 +37,7 @@ from jarvis.core.chat_loop import DIM, RESET, answer, create_conversation, handl
 from jarvis.core.config import load_config
 from jarvis.core.session_log import SessionLog
 from jarvis.tools.registry import registry
+from jarvis.voice.confirm import confirmation_question, parse_confirmation
 from jarvis.voice.microphone import Microphone, loudness_db
 from jarvis.voice.speaker import Speaker
 from jarvis.voice.stt import SAMPLE_RATE, create_stt
@@ -139,6 +147,82 @@ def listen(mic: Microphone, stt, settings: dict, log: SessionLog):
     return result.text, released_at, fields
 
 
+def wait_for_enter(timeout_s: float) -> bool:
+    """Wait until Enter is pressed (True) or timeout_s has passed (False). Control+C goes through."""
+    try:
+        ready, _, _ = select.select([sys.stdin], [], [], timeout_s)
+    except (ValueError, OSError):       # stdin is not a terminal: behave like a timeout
+        time.sleep(timeout_s)
+        return False
+    if ready:
+        sys.stdin.readline()            # consume the Enter
+        return True
+    return False
+
+
+class VoiceConfirmation:
+    """
+    The voice version of chat_loop.ask_confirmation(tool, args) -> bool, for ONE answer
+    (it needs that answer's Speaker, to let it finish talking before the mic opens).
+    Every outcome is printed and logged as an event "confirmation"; only a clear yes returns True.
+    """
+
+    def __init__(self, speaker, tts, mic: Microphone, stt, settings: dict, log: SessionLog, name: str):
+        self.speaker, self.tts, self.mic, self.stt = speaker, tts, mic, stt
+        self.settings, self.log, self.name = settings, log, name
+        self.asked = 0                  # confirmations asked during this answer
+
+    def __call__(self, tool, args: dict) -> bool:
+        self.asked += 1
+        self.speaker.drain()            # "Let me check." must be fully played before the mic opens
+        question = confirmation_question(tool.name, args)
+        print(f"{self.name}: {question}")
+        try:
+            say(self.tts, question)
+        except KeyboardInterrupt:
+            raise
+        except Exception as error:      # he can't say it, but it is on screen: still listen
+            print(f"  Speech error: {error}")
+
+        heard, decision, reason, fields = self._listen()
+        dim(f'  [confirm] heard "{heard}" -> {decision} ({reason})')
+        self.log.log("event", "confirmation", tool=tool.name, arguments=args, heard=heard,
+                     decision=decision, reason=reason, **fields)
+        return decision == "yes"
+
+    def _listen(self):
+        """Record at once until Enter or the time limit, then gate + STT + parser."""
+        max_s = float(self.settings.get("confirm_max_s", 6.0))
+        flush_typed_input()             # an Enter typed earlier must not stop this recording at once
+        try:
+            self.mic.start()
+        except Exception as error:
+            print(f"  Can't open the microphone ({error}).\n  {MIC_HINT}")
+            return "", "unclear", "microphone error", {}
+        try:
+            print("  listening for yes/no... [Enter] stop ", end="", flush=True)
+            if not wait_for_enter(max_s):
+                print(f"({max_s:g} s)")
+        finally:
+            audio = self.mic.stop()     # also on Control+C: never leave the mic open
+
+        reason, audio_s, level_db = check_recording(audio, self.mic.sample_rate,
+                                                    self.settings.get("min_audio_s", 0.4),
+                                                    self.settings.get("min_level_db", -45.0))
+        fields = {"audio_s": round(audio_s, 2), "level_db": round(level_db, 1)}
+        if reason:
+            return "", "unclear", reason, fields
+        try:
+            result = self.stt.transcribe(audio)
+        except KeyboardInterrupt:
+            raise
+        except Exception as error:
+            return "", "unclear", f"stt error: {error}", fields
+        fields["stt_s"] = round(result.stats["stt_s"], 3)
+        parsed = parse_confirmation(result.text)
+        return result.text, parsed.decision, parsed.reason, fields
+
+
 def voice_summary(fields: dict, speech: dict | None) -> str | None:
     """The dimmed info line after a spoken answer, e.g. '[voice] stt 0.34 s, release -> first audio 1.47 s'."""
     if not speech:
@@ -243,8 +327,12 @@ def conversation_loop(brain, conversation, stt, tts, name: str, settings: dict, 
 
         conversation.add_user(user_text)
         log.log("user", user_text, **fields)
-        speech = answer(brain, conversation, registry, name, log, speaker=Speaker(tts), heard_at=heard_at)
+        speaker = Speaker(tts)
+        confirm = VoiceConfirmation(speaker, tts, mic, stt, settings, log, name)
+        speech = answer(brain, conversation, registry, name, log, speaker=speaker, heard_at=heard_at,
+                        confirm=confirm)
         summary = voice_summary(fields, speech)
         if summary:
-            dim(summary)
+            # with a confirmation, "first audio" includes sir's own answering time: not a latency
+            dim(summary + (" (includes the confirmation)" if confirm.asked else ""))
         print()                                     # blank line between turns

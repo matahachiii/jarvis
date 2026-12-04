@@ -1,6 +1,7 @@
 """
-Unit tests for Phase 3 step 4: the push-to-talk loop (jarvis/core/voice_loop.py), the shared
-answer() in jarvis/core/chat_loop.py with and without a Speaker, and `python -m jarvis --voice`.
+Unit tests for Phase 3 steps 4 and 5: the push-to-talk loop (jarvis/core/voice_loop.py), the shared
+answer() in jarvis/core/chat_loop.py with and without a Speaker, `python -m jarvis --voice`, and the
+voice confirmation (VoiceConfirmation: a "no" or unclear answer must never run the tool).
 
 No LLM, no microphone, no sound: FakeBrain from test_agent, a FakeSpeaker, a FakeLog.
 
@@ -62,6 +63,9 @@ class FakeSpeaker:
     def stop(self):
         self.stopped = True
         self.events.append("speaker.stop")
+
+    def drain(self):
+        self.events.append("speaker.drain")
 
     @property
     def stats(self):
@@ -253,15 +257,18 @@ class FakeSTT:
 class FakeMic:
     sample_rate = RATE
 
-    def __init__(self, audio=None, start_error=None):
+    def __init__(self, audio=None, start_error=None, events=None):
         self.audio = audio if audio is not None else sine(1.5, 0.1)
         self.start_error = start_error
+        self.events = events if events is not None else []
 
     def start(self):
         if self.start_error:
             raise self.start_error
+        self.events.append("mic.start")
 
     def stop(self):
+        self.events.append("mic.stop")
         return self.audio
 
 
@@ -319,6 +326,149 @@ class TestListen(unittest.TestCase):
         self.assertTrue(log.lines[0]["text"].startswith("microphone error"))
 
 
+class TestVoiceConfirmation(unittest.TestCase):
+    SETTINGS = {"min_audio_s": 0.4, "min_level_db": -45.0, "confirm_max_s": 6.0}
+
+    def confirm(self, heard="Yes.", audio=None, enter=True, say_error=None, wait_error=None, stt=None,
+                mic=None):
+        """Run one VoiceConfirmation for quit_app(Notes). Returns (answer, log, events, printed, spoken)."""
+        events, spoken = [], []
+        speaker = FakeSpeaker(events=events)
+        mic = mic or FakeMic(audio, events=events)
+        stt = stt or FakeSTT(text=heard)
+        log = FakeLog()
+        confirm = voice_loop.VoiceConfirmation(speaker, None, mic, stt, self.SETTINGS, log, "Jarvis")
+
+        def fake_say(tts, text):
+            events.append("say")
+            spoken.append(text)
+            if say_error:
+                raise say_error
+
+        def fake_wait(timeout_s):
+            events.append(f"wait {timeout_s:g}")
+            if wait_error:
+                raise wait_error
+            return enter
+
+        tool = mock.Mock()
+        tool.name = "quit_app"
+        with contextlib.redirect_stdout(io.StringIO()) as printed, \
+                mock.patch.object(voice_loop, "say", fake_say), \
+                mock.patch.object(voice_loop, "wait_for_enter", fake_wait):
+            answer = confirm(tool, {"app_name": "Notes"})
+        self.assertEqual(confirm.asked, 1)
+        return answer, log, events, printed.getvalue(), spoken
+
+    def test_clear_yes(self):
+        answer, log, _, printed, spoken = self.confirm("Yeah, go ahead.")
+        self.assertTrue(answer)
+        self.assertEqual(spoken, ["Shall I quit Notes, sir?"])
+        self.assertIn("Jarvis: Shall I quit Notes, sir?", printed)
+        self.assertIn('[confirm] heard "Yeah, go ahead." -> yes', printed)
+        event = log.lines[0]
+        self.assertEqual((event["text"], event["decision"], event["tool"]), ("confirmation", "yes", "quit_app"))
+        self.assertEqual(event["heard"], "Yeah, go ahead.")
+        self.assertEqual(set(event), {"role", "text", "tool", "arguments", "heard", "decision", "reason",
+                                      "audio_s", "level_db", "stt_s"})
+
+    def test_no_and_doubt_are_no(self):
+        for heard in ("No.", "No, don't do that.", "Hmm, I'm not sure.", "Yes, but first open Safari."):
+            with self.subTest(heard=heard):
+                answer, log, _, _, _ = self.confirm(heard)
+                self.assertFalse(answer)
+                self.assertNotEqual(log.lines[0]["decision"], "yes")
+
+    def test_jarvis_finishes_talking_before_the_mic_opens(self):
+        _, _, events, _, _ = self.confirm()
+        self.assertEqual(events, ["speaker.drain", "say", "mic.start", "wait 6", "mic.stop"])
+
+    def test_timeout_is_a_normal_end_of_recording(self):
+        answer, _, _, printed, _ = self.confirm("Yes.", enter=False)
+        self.assertTrue(answer)                       # he said yes and simply did not press Enter
+        self.assertIn("(6 s)", printed)
+
+    def test_silence_is_no_and_never_reaches_the_stt(self):
+        stt = FakeSTT(text="Yes.")                    # would say yes if it were asked
+        answer, log, _, _, _ = self.confirm(audio=sine(6.0, 0.001), enter=False, stt=stt)
+        self.assertFalse(answer)
+        self.assertEqual(stt.calls, 0)
+        self.assertEqual((log.lines[0]["decision"], log.lines[0]["reason"]), ("unclear", "nothing heard"))
+
+    def test_too_short_is_no(self):
+        answer, log, _, _, _ = self.confirm("Yes.", audio=sine(0.2, 0.1))
+        self.assertFalse(answer)
+        self.assertEqual(log.lines[0]["reason"], "too short")
+
+    def test_empty_transcript_is_no(self):
+        answer, log, _, _, _ = self.confirm("")
+        self.assertFalse(answer)
+        self.assertEqual(log.lines[0]["reason"], "nothing heard")
+
+    def test_stt_error_is_no(self):
+        stt = mock.Mock()
+        stt.transcribe.side_effect = RuntimeError("broken")
+        answer, log, _, _, _ = self.confirm(stt=stt)
+        self.assertFalse(answer)
+        self.assertEqual(log.lines[0]["reason"], "stt error: broken")
+
+    def test_microphone_error_is_no(self):
+        answer, log, _, printed, _ = self.confirm(mic=FakeMic(start_error=OSError("PortAudio")))
+        self.assertFalse(answer)
+        self.assertIn("Sound > Input", printed)
+        self.assertEqual(log.lines[0]["reason"], "microphone error")
+
+    def test_speech_error_still_listens(self):
+        answer, _, events, printed, _ = self.confirm("Yes.", say_error=OSError("no audio output"))
+        self.assertTrue(answer)                       # the question is on screen, sir answered it
+        self.assertIn("Speech error", printed)
+        self.assertIn("mic.start", events)
+
+    def test_control_c_closes_the_mic_and_stops_the_turn(self):
+        events = []
+        mic = FakeMic(events=events)
+        confirm = voice_loop.VoiceConfirmation(FakeSpeaker(), None, mic, FakeSTT(), self.SETTINGS, FakeLog(), "J")
+        tool = mock.Mock()
+        tool.name = "quit_app"
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(voice_loop, "say"), \
+                mock.patch.object(voice_loop, "wait_for_enter", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                confirm(tool, {"app_name": "Notes"})
+        self.assertEqual(events, ["mic.start", "mic.stop"])
+
+
+class TestConfirmationThroughTheAgent(unittest.TestCase):
+    """The whole chain: FakeBrain asks quit_app -> registry -> VoiceConfirmation -> tool runs or not."""
+
+    def run_turn_with(self, heard):
+        brain = FakeBrain([("", [call("quit_app", app_name="Notes")]), ("Notes is closed, sir.", [])])
+        registry, executed = make_registry()
+        speaker, log = FakeSpeaker(), FakeLog()
+        confirm = voice_loop.VoiceConfirmation(speaker, None, FakeMic(), FakeSTT(text=heard),
+                                               TestVoiceConfirmation.SETTINGS, log, "Jarvis")
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(voice_loop, "say"), \
+                mock.patch.object(voice_loop, "wait_for_enter", return_value=True):
+            chat_loop.answer(brain, new_conversation("Quit Notes"), registry, "Jarvis", log,
+                             speaker=speaker, heard_at=0.0, confirm=confirm)
+        return executed, log, speaker
+
+    def test_yes_runs_the_tool(self):
+        executed, log, speaker = self.run_turn_with("Yes.")
+        self.assertEqual(executed, [("quit_app", "Notes")])
+        tool_line = [line for line in log.lines if line["role"] == "tool"][0]
+        self.assertIs(tool_line["confirmed"], True)
+        self.assertIn("Notes is closed, sir.", "".join(speaker.fed))
+
+    def test_no_or_unclear_never_runs_the_tool(self):
+        for heard in ("No.", "No, don't do that.", "Hmm, I'm not sure.", "", "Yes?"):
+            with self.subTest(heard=heard):
+                executed, log, speaker = self.run_turn_with(heard)
+                self.assertEqual(executed, [])
+                tool_line = [line for line in log.lines if line["role"] == "tool"][0]
+                self.assertIs(tool_line["confirmed"], False)
+                self.assertIn(DECLINED_MESSAGE, "".join(speaker.fed))   # the fixed sentence is spoken
+
+
 class TestHelpers(unittest.TestCase):
     def test_summary_voice(self):
         line = voice_loop.voice_summary({"source": "voice", "stt_s": 0.34}, {"release_to_audio_s": 1.47})
@@ -330,6 +480,14 @@ class TestHelpers(unittest.TestCase):
 
     def test_summary_failed_turn(self):
         self.assertIsNone(voice_loop.voice_summary({"source": "voice", "stt_s": 0.3}, None))
+
+    def test_wait_for_enter(self):
+        with mock.patch.object(voice_loop.select, "select", return_value=([voice_loop.sys.stdin], [], [])), \
+                mock.patch.object(voice_loop.sys.stdin, "readline", return_value="\n") as readline:
+            self.assertTrue(voice_loop.wait_for_enter(6))
+            readline.assert_called_once()                # the Enter is consumed
+        with mock.patch.object(voice_loop.select, "select", return_value=([], [], [])):
+            self.assertFalse(voice_loop.wait_for_enter(6))
 
     def test_flush_without_a_terminal_does_not_crash(self):
         voice_loop.flush_typed_input()

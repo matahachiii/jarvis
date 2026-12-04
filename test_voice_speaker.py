@@ -257,5 +257,48 @@ class TestSpeaker(unittest.TestCase):
         self.assertLess(stats["gap_s"], 0.05)
 
 
+class TestDrain(unittest.TestCase):
+    """Step 5: drain() before a voice confirmation: everything said so far is PLAYED, the answer stays open."""
+
+    def test_plays_everything_fed_so_far_and_keeps_the_answer_open(self):
+        tts = FakeTTS(delay_s=0.005)
+        speaker, streams = make_speaker(tts)
+        feed_words(speaker, "Let me check")        # no full stop: only drain() makes it a piece
+        speaker.drain()
+        self.assertEqual(tts.calls, ["Let me check"])
+        self.assertEqual(int(np.count_nonzero(streams[0].output())), 50)   # all of it already played
+        self.assertFalse(streams[0].closed)
+        feed_words(speaker, "Notes is closed.")      # the answer after the tool
+        stats = speaker.finish()
+        self.assertEqual(tts.calls, ["Let me check", "Notes is closed."])
+        self.assertEqual(stats["sentences"], 2)
+        self.assertEqual(len(streams), 1)          # one stream for the whole answer
+
+    def test_the_pause_after_drain_is_not_a_gap(self):
+        speaker, _ = make_speaker(FakeTTS())
+        speaker.feed("Let me check. ")
+        speaker.drain()
+        time.sleep(0.3)                            # sir answers the confirmation, the tool runs
+        speaker.feed("Done. ")
+        stats = speaker.finish()
+        # FakeStream counts 20 ms of audio per 1 ms of real time: the 0.3 s pause would be ~6 s of "gap"
+        self.assertLess(stats["gap_s"], 1.0)
+
+    def test_after_stop_returns_at_once(self):
+        speaker, _ = make_speaker(FakeTTS(delay_s=0.5))
+        speaker.feed("A long sentence. ")
+        speaker.stop()
+        start = time.perf_counter()
+        speaker.drain()
+        self.assertLess(time.perf_counter() - start, 0.1)
+
+    def test_error_is_kept_for_finish(self):
+        speaker, _ = make_speaker(FakeTTS(fail_on="boom"))
+        speaker.feed("boom. ")
+        speaker.drain()                            # does not raise and does not hang
+        with self.assertRaises(RuntimeError):
+            speaker.finish()
+
+
 if __name__ == "__main__":
     unittest.main()
