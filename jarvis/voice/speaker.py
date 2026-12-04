@@ -59,12 +59,21 @@ class SentenceSplitter:
         -> "An ETF," / "or exchange-traded fund," / "is a type of investment fund" / "that is traded ..."
     Measured before (3.5 run 1): a first sentence of 18 words without a usable comma -> 2.4 s to first audio.
     A run-on text without any punctuation is cut after `max_chars`, so speech never waits forever.
+
+    Hard cut (step 6, plan B attempt 1): the FIRST piece of an answer has at most `first_max_words`
+    words. When no cut comes earlier, it is cut after word 6, but only when at least `min_words` more
+    words follow before the next cut (so never "Certainly sir it is done" / "now."). Measured in the
+    step 6 done test: long first pieces cost 0.5-0.9 s of waiting plus 0.7-1.5 s of TTS
+        "Break your work into 25-minute focused sessions with a 5-minute break between, sir." (3.24 s)
+        -> "Break your work into 25-minute focused" / "sessions with a 5-minute break between," / "sir."
+    Like the soft cuts, it is switched off with soft_words=0.
     """
 
-    def __init__(self, soft_words: int = 12, min_words: int = 2, max_chars: int = 300):
+    def __init__(self, soft_words: int = 12, min_words: int = 2, max_chars: int = 300, first_max_words: int = 6):
         self.soft_words = soft_words
         self.min_words = min_words
         self.max_chars = max_chars
+        self.first_max_words = first_max_words
         self._buffer = ""
         self._words_done = 0       # words already sent out in earlier pieces of this answer
 
@@ -106,13 +115,31 @@ class SentenceSplitter:
                 if words >= self.min_words:
                     cuts.append(cut)
                     break
-        if cuts:
-            return min(cuts)
+        cut = min(cuts) if cuts else None
+        if self._words_done == 0 and self.soft_words and self.first_max_words:
+            hard = self._hard_cut(cut)
+            if hard is not None:
+                return hard
+        if cut is not None:
+            return cut
         if len(self._buffer) > self.max_chars:
             head = self._buffer[:self.max_chars]
             cut = max(head.rfind(", "), head.rfind(" "))
             return cut + 1 if cut > 0 else self.max_chars
         return None
+
+    def _hard_cut(self, cut: int | None) -> int | None:
+        """
+        First piece only: position right after word `first_max_words`, if the piece would otherwise be
+        longer AND at least `min_words` words would follow it. None = no hard cut (yet).
+        """
+        limit = self.first_max_words
+        if cut is not None and count_words(self._buffer[:cut]) < limit + self.min_words:
+            return None                  # the normal cut comes soon enough
+        ends = [m.end() for m in re.finditer(r"\S+(?=\s)", self._buffer) if _WORD.search(m.group())]
+        if cut is None and len(ends) < limit + self.min_words:
+            return None                  # not enough complete words yet to know the piece is long
+        return ends[limit - 1] if len(ends) >= limit else None
 
 
 def _sounddevice_stream(**kwargs):

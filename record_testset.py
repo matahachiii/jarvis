@@ -1,5 +1,5 @@
 """
-Record the fixed STT test set (Phase 3 step 1) ONCE, in sir's own voice.
+Record the fixed STT test set (Phase 3 step 1; phrases 19-22 added in step 6) ONCE, in sir's own voice.
 
 Every STT candidate is benchmarked on exactly these files, so the results are reproducible.
 Output: data/testset/NN.wav (16 kHz, mono, 16-bit) + data/testset/testset.json (expected text).
@@ -50,6 +50,12 @@ PHRASES = [
     ("16", "No.", "confirm", "no"),
     ("17", "No, don't do that.", "confirm", "no"),
     ("18", "Hmm, I'm not sure.", "confirm", "unclear"),
+    # Added in step 6: normal questions (no tool) for the Kokoro latency condition, same as check_speaker_llm.py.
+    # The STT WER stays computed on 01-18, comparable with step 1.
+    ("19", "What is an ETF, in two sentences?", "question", None),
+    ("20", "Tell me a fun fact about octopuses.", "question", None),
+    ("21", "Why is the sky blue? Keep it short.", "question", None),
+    ("22", "Give me one tip to stay focused while writing my thesis.", "question", None),
 ]
 
 PERMISSION_HINT = (

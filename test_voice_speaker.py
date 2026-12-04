@@ -75,7 +75,48 @@ class TestSentenceSplitter(unittest.TestCase):
 
     def test_no_soft_cuts_after_the_first_words(self):
         sentence = "One two three four five six seven eight nine ten eleven twelve thirteen, fourteen and fifteen."
-        self.assertEqual(split_stream([sentence]), [sentence])
+        self.assertEqual(split_stream([sentence], first_max_words=0), [sentence])
+        # with the hard cut (default): only the first 6 words are split off, the rest stays whole
+        self.assertEqual(split_stream([w + " " for w in sentence.split(" ")]),
+                         ["One two three four five six",
+                          "seven eight nine ten eleven twelve thirteen, fourteen and fifteen."])
+
+    def test_hard_cut_long_first_piece(self):
+        # real qwen3 answers from the step 6 done test (3.24 s and 2.33 s to first audio)
+        answer = "Break your work into 25-minute focused sessions with a 5-minute break between, sir. This method helps."
+        self.assertEqual(split_stream([w + " " for w in answer.split(" ")]),
+                         ["Break your work into 25-minute focused", "sessions with a 5-minute break between,",
+                          "sir.", "This method helps."])
+        answer = "I'm afraid there's no such thing as octopices, sir. Octopuses are fascinating."
+        self.assertEqual(split_stream([w + " " for w in answer.split(" ")])[:2],
+                         ["I'm afraid there's no such thing", "as octopices,"])
+
+    def test_hard_cut_never_leaves_one_word(self):
+        # a 7-word first sentence: cutting after 6 would leave "song." alone -> keep it whole
+        self.assertEqual(split_stream([w + " " for w in "Spotify is now playing your favourite song. Enjoy.".split(" ")]),
+                         ["Spotify is now playing your favourite song.", "Enjoy."])
+
+    def test_hard_cut_waits_for_enough_words(self):
+        splitter = SentenceSplitter()
+        pieces = []
+        for word in "Break your work into short focused".split(" "):
+            pieces += splitter.feed(word + " ")
+        self.assertEqual(pieces, [])                    # 6 words: the sentence might still end at word 7
+        pieces += splitter.feed("sessions ")
+        self.assertEqual(pieces, [])                    # 7 words: still not sure 2 more words follow
+        pieces += splitter.feed("with ")
+        self.assertEqual(pieces, ["Break your work into short focused"])
+
+    def test_hard_cut_only_for_the_first_piece(self):
+        answer = ("Certainly, sir. Octopuses have three hearts and blue blood and they can change colour "
+                  "in a fraction of a second.")
+        pieces = split_stream([w + " " for w in answer.split(" ")])
+        self.assertEqual(pieces[0], "Certainly, sir.")              # 1 word before the comma: no soft cut
+        self.assertEqual(pieces[-1], "and they can change colour in a fraction of a second.")   # 11 words, whole
+
+    def test_hard_cut_off_with_soft_cuts(self):
+        sentence = "One two three four five six seven eight nine."
+        self.assertEqual(split_stream([sentence + " "], soft_words=0), [sentence])
 
     def test_soft_cuts_can_be_switched_off(self):
         self.assertEqual(split_stream(["Spotify is now paused, and done."], soft_words=0),
