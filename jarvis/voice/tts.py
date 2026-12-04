@@ -1,13 +1,14 @@
 """
 Text-to-speech: one interface, several engines (like the brain and the STT).
 
-Use `create_tts(config)` to get the engine chosen in config.toml [voice.tts].
-Both engines were tested in the Phase 3 step 1 benchmark (bench_tts.py):
-  "kokoro" (default): Kokoro v1.0 int8, voice bm_george, lean ONNX Runtime settings:
-           ear 5/5, +114 MB, ~1.0 s for a 13-word sentence (~0.2 s per second of speech)
-  "piper"  (plan B): Piper en_GB-alan-medium: ear 3/5, +171 MB, 0.14 s for the same sentence
-Kokoro was chosen with a recorded exception: step 6 must measure key release -> first audio
-<= 1.5 s (median) for a normal question, otherwise switch to "piper" in config.toml.
+Use `create_tts(config)` to get the engine chosen in config.toml [voice.tts] (ENGINES: one engine now,
+the interface stays so another voice can be added later).
+  "kokoro": Kokoro v1.0 int8, voice bm_george, lean ONNX Runtime settings (step 1 benchmark, bench_tts.py):
+            ear 5/5, +114 MB, ~0.2 s per second of speech
+Kokoro was chosen with a recorded exception on speed; the step 6 done test (test_voice.py) passed:
+key release -> first audio median 1.49 s for normal questions (rule <= 1.5 s, with the hard cut of
+the first piece in speaker.py). Piper (plan B: ear 3/5, GPL-3) was therefore removed in step 6;
+its class is in the git history (commit 68bfcfb, jarvis/voice/tts.py) if it is ever needed again.
 
 synthesize() does NOT normalize: the Speaker runs normalize_for_speech() first, sentence by sentence.
 
@@ -17,7 +18,7 @@ Measured in step 3.4c: the first synthesis in a NEW thread costs ~1.1 s extra (1
 warms this one thread at start-up.
 
 Checkpoint (speaks out loud):  python -m jarvis.voice.tts
-                               python -m jarvis.voice.tts "It's 12°C at 3 pm." --engine piper
+                               python -m jarvis.voice.tts "It's 12°C at 3 pm."
 """
 
 import time
@@ -144,39 +145,7 @@ class KokoroTTS(TTS):
         return audio
 
 
-class PiperTTS(TTS):
-    """Piper (VITS, ONNX Runtime on the CPU). Plan B: faster, lighter, but sounds less natural (ear 3/5)."""
-
-    def __init__(self, settings: dict):
-        super().__init__(settings)
-        from huggingface_hub import hf_hub_download
-        from piper import PiperVoice  # imported here: only needed when this engine is chosen
-
-        self.voice_name = settings.get("voice", "en_GB-alan-medium")
-        lang, speaker, quality = self.voice_name.split("-")          # e.g. en_GB, alan, medium
-        folder = f"{lang.split('_')[0]}/{lang}/{speaker}/{quality}"
-        files = [f"{folder}/{self.voice_name}.onnx", f"{folder}/{self.voice_name}.onnx.json"]
-        try:    # use the cached copy without asking the internet; download only the first time
-            model = [hf_hub_download("rhasspy/piper-voices", f, local_files_only=True) for f in files][0]
-        except Exception:
-            model = [hf_hub_download("rhasspy/piper-voices", f) for f in files][0]
-        self.voice = PiperVoice.load(model)
-
-    @property
-    def name(self) -> str:
-        return f"piper/{self.voice_name}"
-
-    @property
-    def sample_rate(self) -> int:
-        return self.voice.config.sample_rate
-
-    def _synthesize(self, text: str) -> np.ndarray:
-        parts = [np.frombuffer(chunk.audio_int16_bytes, dtype=np.int16).astype(np.float32) / 32768
-                 for chunk in self.voice.synthesize(text)]
-        return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
-
-
-ENGINES = {"kokoro": KokoroTTS, "piper": PiperTTS}
+ENGINES = {"kokoro": KokoroTTS}
 
 
 def create_tts(config: dict, engine: str | None = None) -> TTS:
@@ -184,7 +153,7 @@ def create_tts(config: dict, engine: str | None = None) -> TTS:
     tts_config = config.get("voice", {}).get("tts", {})
     engine = engine or tts_config.get("engine", "kokoro")
     if engine not in ENGINES:
-        raise ValueError(f"Unknown TTS engine in config.toml: '{engine}' (use \"kokoro\" or \"piper\")")
+        raise ValueError(f"Unknown TTS engine in config.toml: '{engine}' (use \"kokoro\")")
     return ENGINES[engine](tts_config.get(engine, {}))
 
 

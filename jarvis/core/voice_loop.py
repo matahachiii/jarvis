@@ -23,11 +23,19 @@ The Mac is kept awake with caffeinate while voice Jarvis runs: in step 3.5 an an
 instead of 0.8 s when the screen went black.
 
 Run it in Terminal.app (the Microphone permission is granted to Terminal).
+
+Frozen (Control+C does nothing: stuck inside C code)? From a second terminal window:
+    kill -QUIT $(pgrep -f "jarvis --voice")
+prints where every thread is waiting (faulthandler, enable_hang_dump()); Jarvis keeps running.
+Seen once in step 6: frozen after a recording, microphone still on (orange dot), cause unknown.
 """
 
+import faulthandler
+import io
 import os
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -46,6 +54,18 @@ from jarvis.voice.tts import create_tts
 MIC_HINT = ("Check System Settings > Sound > Input (AirPods or an iPhone selected?) and the "
             "Microphone permission for Terminal.")
 PROMPT = "[Enter] speak, or type: "
+
+
+def enable_hang_dump() -> bool:
+    """
+    SIGQUIT (`kill -QUIT <pid>`, or Control+\\ in the terminal) prints the stack of EVERY thread, even
+    when Jarvis is stuck inside C code where Control+C does nothing. Jarvis keeps running afterwards.
+    """
+    try:
+        faulthandler.register(signal.SIGQUIT, file=sys.stderr, all_threads=True, chain=False)
+        return True
+    except (AttributeError, ValueError, RuntimeError, OSError, io.UnsupportedOperation):
+        return False             # no SIGQUIT (Windows) or a stderr without a real file (tests)
 
 
 def dim(text: str) -> None:
@@ -238,6 +258,7 @@ def voice_summary(fields: dict, speech: dict | None) -> str | None:
 
 
 def main() -> None:
+    enable_hang_dump()
     config = load_config()
     name = config["jarvis"]["name"]
     settings = config.get("voice", {}).get("ptt", {})

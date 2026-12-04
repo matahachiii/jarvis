@@ -489,6 +489,16 @@ class TestHelpers(unittest.TestCase):
         with mock.patch.object(voice_loop.select, "select", return_value=([], [], [])):
             self.assertFalse(voice_loop.wait_for_enter(6))
 
+    def test_hang_dump_on_sigquit(self):
+        with mock.patch.object(voice_loop.faulthandler, "register") as register:
+            self.assertTrue(voice_loop.enable_hang_dump())
+        args, kwargs = register.call_args
+        self.assertEqual(args[0], voice_loop.signal.SIGQUIT)
+        self.assertTrue(kwargs["all_threads"])
+        self.assertFalse(kwargs["chain"])                # Jarvis keeps running after the dump
+        with mock.patch.object(voice_loop.faulthandler, "register", side_effect=ValueError):
+            self.assertFalse(voice_loop.enable_hang_dump())
+
     def test_flush_without_a_terminal_does_not_crash(self):
         voice_loop.flush_typed_input()
 

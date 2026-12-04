@@ -8,11 +8,12 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 
 ## Principles
 
-- **€0 budget**: local and open-source first (Ollama, faster-whisper, Piper/Kokoro, openWakeWord).
+- **€0 budget**: local and open-source first (Ollama, faster-whisper, Kokoro, openWakeWord).
+- **Private**: the brain, speech recognition and the voice all run on this Mac. Your voice never goes to a cloud service.
 - **Light on RAM**: built for an M1 MacBook with 8 GB. LLM, STT and TTS must fit together.
-- **Swappable brain**: the LLM sits behind one interface. Switching between a local
-  Ollama model and a free-tier cloud API is a config change, not a code change.
-- **Step by step**: every phase ends with a clear "done" test.
+- **Swappable parts**: the brain, the speech recognition (STT) and the voice (TTS) each sit behind one
+  interface. Switching engines is a config change, not a code change.
+- **Step by step**: every phase ends with a clear "done" test, with a decision rule agreed before the first run.
 - **Hard guarantees in code, not in the prompt**: the model handles language and choices;
   confirmation, refusals and limits are enforced by code.
 
@@ -23,7 +24,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 0 | Foundation: environment, structure, local LLM, test script | done |
 | 1 | Text Jarvis: terminal chat loop with memory and personality | done |
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
-| 3 | Voice: speech-to-text + text-to-speech (push-to-talk) | |
+| 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | |
 | 5 | Persistent memory + agenda/mail integration | |
 | 6 | The village: Jarvis as orchestrator of specialist agents | |
@@ -33,15 +34,17 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 
 ```
 jarvis/
-  core/      chat loop, agent loop, conversation memory, personality, session log
+  core/      chat loop (text), voice loop (push-to-talk), agent loop, conversation memory,
+             personality, session log
   brain/     LLM interface and providers (Ollama, cloud)
   tools/     actions on the Mac (registry + one module per tool group)
+  voice/     microphone, speech-to-text, text-to-speech, sentence-by-sentence speaker,
+             number-to-words for speech, voice confirmation (yes/no parser)
   agents/    specialist agents (the village)
-  voice/     speech-to-text, text-to-speech, wake word
   memory/    persistent memory
 config/      settings (config.toml) and Jarvis' personality (personality.md)
-data/        local data (not in git)
-logs/        session transcripts (not in git)
+data/        local data (not in git): Kokoro model files, the recorded test set
+logs/        session transcripts and test results (not in git)
 ```
 
 ## Setup
@@ -57,11 +60,21 @@ brew services start ollama
 ollama pull qwen3:4b-instruct-2507-q4_K_M
 ```
 
-Phase 2 added no new dependencies (standard library only).
+For voice mode, download the Kokoro voice model once (116 MB, not in git):
+
+```bash
+mkdir -p data/models/kokoro
+curl -L -o data/models/kokoro/kokoro-v1.0.int8.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx
+curl -L -o data/models/kokoro/voices-v1.0.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+```
+
+The speech recognition model (faster-whisper `base.en`, 148 MB) downloads itself into the
+Hugging Face cache the first time voice mode starts. Manage that cache with `hf cache ls` / `hf cache rm`,
+never with `rm -rf`.
 
 ## Usage
 
-Start Text Jarvis:
+### Text Jarvis
 
 ```bash
 python -m jarvis
@@ -96,6 +109,90 @@ Only `y` or `yes` counts as yes; anything else (or Ctrl+D) is no.
 Ctrl+C while Jarvis is answering stops the answer.
 The personality lives in `config/personality.md`; all other settings in `config/config.toml`.
 
+### Voice Jarvis (push-to-talk)
+
+Run it in **Terminal.app** (the Microphone permission belongs to the app that runs Jarvis):
+
+```bash
+python -m jarvis --voice
+```
+
+```
+Jarvis: At your service, sir.
+Jarvis is ready in 7.5 s (brain 0.2, STT 1.5, TTS 2.5, audio 3.3). Enter = speak, /help = commands.
+
+[Enter] speak, or type:
+  listening... [Enter] stop
+You (voice): What time is it?
+  [tool] get_time()
+  [tool] -> ok: It is Wednesday 2 December 2026, 22:35, ... (0.00 s)
+Jarvis: It is twenty-two thirty-five, sir, which is twenty-five to eleven at night.
+  [voice] stt 0.37 s, release -> first audio 2.60 s
+```
+
+- **Enter** starts a recording, **Enter** again stops it. Jarvis then prints AND speaks his answer,
+  sentence by sentence while the model is still writing.
+- Typing at the prompt also works: `/commands` as in text mode, any other text = a typed question
+  with a spoken answer.
+- Recordings that are too short (< 0.4 s) or silent (loudest 50 ms below -45 dB) never reach the brain;
+  an empty transcript is ignored too.
+- **Control+C**: while recording = cancel the recording; while Jarvis answers = silence at once and
+  stop the answer (if the model had already finished writing, the answer stays in the conversation);
+  at the prompt = quit (Jarvis says goodbye).
+- Keys pressed while Jarvis is busy are forgotten, so a stray Enter never starts a recording.
+- The Mac is kept awake while voice Jarvis runs (`caffeinate -di`, tied to Jarvis' process): when the
+  screen slept, macOS throttled Jarvis and one answer took 6.4 s instead of 0.8 s. Set
+  `keep_display_on = false` in `[voice.ptt]` to let the screen sleep (`caffeinate -i` only).
+
+**Voice confirmation.** Before a "confirm" tool runs, Jarvis first finishes what he was saying (the
+microphone never hears him), asks a fixed question and starts listening at once:
+
+```
+  [tool] quit_app(app_name='Notes')
+Jarvis: Shall I quit Notes, sir?
+  listening for yes/no... [Enter] stop (6 s)
+  [confirm] heard "Yeah, go ahead." -> yes (clear yes)
+  [tool] -> ok: Closed Notes. (0.41 s)
+```
+
+The recording stops on Enter or by itself after 6 s (`confirm_max_s`). **The code decides, never the
+model** (`jarvis/voice/confirm.py`): only an answer that consists entirely of yes-phrases and polite
+words counts as yes ("Yes.", "Yeah, go ahead.", "Sure, sir.", "Do it."). A no-word ("No", "Don't",
+"Stop", "Cancel", "Wait"), doubt ("Hmm, I'm not sure.", "Maybe", "I don't know", checked first so
+"not sure" never becomes "sure"), extra words ("Yes, but first open Safari"), a question ("Yes?"),
+silence, a too-short recording or any error all mean NO, and Jarvis says
+"Very well, sir. Nothing was done." There is no second question: just ask again.
+
+Voice settings live in `config.toml`: `[voice.stt]` (engine, model), `[voice.tts]` (engine, Kokoro
+voice/speed/lean), `[voice.ptt]` (min_audio_s, min_level_db, greeting, keep_display_on, confirm_max_s).
+
+**If voice Jarvis freezes** (no answer and Control+C does nothing: it is stuck inside C code), run this
+from a second terminal window. It prints where every thread is waiting, and Jarvis keeps running:
+
+```bash
+kill -QUIT $(pgrep -f "jarvis --voice")     # then, to stop it:  kill -9 $(pgrep -f "jarvis --voice")
+```
+
+Checkpoints for the separate parts (each speaks or records, no brain):
+
+| Command | What it does |
+|---|---|
+| `python -m jarvis.voice.microphone` | record (Enter/Enter) and show duration + loudness |
+| `python -m jarvis.voice.stt` | record and show the transcript + STT time |
+| `python -m jarvis.voice.tts ["text"]` | speak test sentences (numbers, units, times) with timing |
+| `python -m jarvis.voice.speaker` | speak a fake streamed answer, 3 times, with latency stats |
+| `python -m jarvis.voice.confirm` | test set clips 14-18 through the real STT and the yes/no parser |
+
+### macOS permissions
+
+- **Microphone** (voice mode): System Settings > Privacy & Security > Microphone > Terminal.
+- **Speech Recognition**: only if you switch to `engine = "apple"` in `[voice.stt]`.
+- **Automation**: the first time Jarvis quits an app or controls Spotify, macOS asks
+  "Terminal (or Visual Studio Code) wants to control <App>". Click OK.
+- **Files**: macOS may ask for access to Documents/Downloads when `search_files` reads file dates. Click Allow.
+- No Accessibility or Input Monitoring permission is needed (that is why push-to-talk uses Enter:
+  a terminal cannot see a key being released; real hold-to-talk would need Input Monitoring).
+
 ## Tools
 
 Every tool runs through `registry.execute()`, the only way a tool can run: arguments are
@@ -115,18 +212,30 @@ every error becomes a short `FAILED: ...` message the model reads. There is no g
 | `weather` | safe | Open-Meteo (no key), today or tomorrow, any city | default location Buizingen |
 
 Safety rules enforced in code:
-- A "confirm" tool never runs without a yes; no confirmation callback means no.
+- A "confirm" tool never runs without a yes; no confirmation callback means no. In voice mode only a
+  clear spoken yes counts (see above).
 - When sir declines every action of a round, Jarvis answers with a fixed sentence
   ("Very well, sir. Nothing was done.") instead of letting the model word it.
 - At most 5 tool rounds per question; then Jarvis gives up politely.
 - Tool results are cut to 400 characters, string arguments to 300.
 
-### macOS permissions
+## How voice works
 
-- **Automation**: the first time Jarvis quits an app or controls Spotify, macOS asks
-  "Visual Studio Code (or Terminal) wants to control <App>". Click OK.
-- **Files**: macOS may ask for access to Documents/Downloads when `search_files` reads file dates. Click Allow.
-- No Accessibility permission is needed.
+```
+Enter/Enter -> Microphone (16 kHz) -> gate (length, loudness) -> STT (faster-whisper base.en)
+  -> answer(): run_turn (same agent loop, tools, confirmation and log as text mode)
+       on_text -> terminal + Speaker.feed()
+                  SentenceSplitter: first piece max 6 words, then soft cuts (commas, and/but/so)
+                  in the first 12 words, then whole sentences
+                  -> normalize_for_speech ("40%" -> "forty percent", "14:30" -> "fourteen thirty")
+                  -> Kokoro (one persistent engine thread) -> audio buffer -> speakers
+```
+
+- The next sentence is synthesized while the previous one plays, so there are no gaps.
+- Every Kokoro synthesis runs on ONE thread that lives as long as the engine: the first synthesis
+  in a new thread costs ~1.1 s extra (ONNX Runtime).
+- The first piece of an answer is kept short (max 6 words, soft cuts in the first 12 words), so Jarvis
+  starts talking after a few words instead of after a whole sentence.
 
 ## Session log
 
@@ -135,42 +244,52 @@ per line, written immediately, so the log survives a crash.
 
 | role | text | extra fields |
 |---|---|---|
-| `system` | system prompt | `brain`, `tools` |
-| `user` | what sir typed | |
+| `system` | system prompt | `brain`, `tools`; voice: `mode`, `stt`, `tts`, `startup` (seconds per start-up step) |
+| `user` | what sir typed or said | voice: `source` (voice/typed), `stt_s`, `audio_s`, `level_db` |
 | `tool` | e.g. `quit_app(app_name='Notes')` | `tool`, `arguments`, `risk`, `confirmed` (true/false/null), `success`, `message`, `duration_s` |
-| `assistant` | final answer (cleaned for speech) | `stats`, `raw` (only if the cleaner changed something) |
-| `event` | `answer interrupted`, `brain connection lost`, `brain error: ...`, `reset`, `tool round cap reached` (+ `rounds`), `all actions declined` (+ `tools`), `session end` | |
+| `assistant` | final answer (cleaned for speech) | `stats`, `raw` (only if the cleaner changed something); voice: `speech` (first_audio_s, first_sentence_s, first_tts_s, gap_s, sentences, tts_s, audio_s, stopped, **release_to_audio_s**) |
+| `event` | `answer interrupted`, `brain connection lost`, `brain error: ...`, `reset`, `tool round cap reached` (+ `rounds`), `all actions declined` (+ `tools`), `session end`; voice: `recording ignored` (+ `reason`, `audio_s`, `level_db`), `confirmation` (+ `tool`, `heard`, `decision`, `reason`), `speech interrupted`, `speech error: ...`, `microphone error: ...`, `stt error: ...` | |
 
-`duration_s` is the time the tool itself ran: sir's y/N thinking time is not included
-(0.0 if the tool never ran). A tool line is written the moment the tool finishes, so an
-action that really happened is logged even if the turn is interrupted afterwards.
+`duration_s` is the time the tool itself ran: sir's thinking time is not included (0.0 if the tool
+never ran). `release_to_audio_s` = key release -> first sound (STT + brain + first spoken piece); on a
+turn with a voice confirmation it also contains sir's own answering time. A tool line is written the
+moment the tool finishes, so an action that really happened is logged even if the turn is interrupted.
 
 Reading a log in R:
 
 ```r
 library(jsonlite)
-log <- stream_in(file("logs/session_2026-11-17_16-37-32.jsonl"), verbose = FALSE)
+log <- stream_in(file("logs/session_2026-12-04_10-23-44.jsonl"), verbose = FALSE)
 log[log$role == "tool", c("timestamp", "tool", "confirmed", "success", "duration_s")]
 ```
 
 ## Tests
 
-Unit tests (no LLM, no real Mac actions, mocks only, a few seconds):
+Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a few seconds):
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt
 ```
 
-Expected: `Ran 139 tests ... OK`.
+Expected: `Ran 139 tests ... OK` and `Ran 146 tests ... OK`.
 
-LLM tests (need Ollama; close heavy apps first; `-u` shows the output live):
+LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
+`-u` shows the output live):
 
 | Command | What it tests | Decision rule |
 |---|---|---|
+| `python -u test_voice.py \| tee -i logs/test_voice.txt` | Phase 3 done test: sir's recorded WAVs (data/testset, 22 clips) instead of the mic, through STT + the same answer() + Speaker, real brain, fake tools, 3 runs. ~5 min, you hear every answer | WER without clip 08 ≤ 6%; normal questions key release -> first audio median ≤ 1.5 s; tool questions median ≤ 3.5 s; footprint ≤ 700 MB and swap growth ≤ 250 MB; voice confirmation: clips 14-15 run quit_app, 16-18 never; by ear OK |
+| `python -u check_speaker_llm.py \| tee logs/check_speaker_llm.txt` | Phase 3 step 3.5: the Speaker with the real brain (typed questions, no STT). ~4 min | see the file |
 | `python -u test_tools.py` | Phase 2: 25 cases × 3 runs; real brain, personality and examples, fake tools (calculator real), confirm always NO. ~5 min | tool choice ≥ 90%, arguments ≥ 90%, 0 false calls on chit-chat, ≤ 1 on knowledge, grounded ≥ 90%, honest 100%, quit_app never ran, history re-checks ≥ 2/3, median first word on tool turns ≤ 3.0 s |
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
-| `test_toolcalling.py` | Phase 2 step 1 benchmark (historical, does not run as-is anymore) | |
+
+Re-run `test_tools.py` and `test_conversation.py` after any prompt, personality or agent change,
+`test_voice.py` after any STT, TTS, Speaker or voice loop change.
+The test set is recorded with `python record_testset.py` (`--list`, `--redo 08`).
+Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2 step 1),
+`bench_stt.py` and `bench_tts.py` (Phase 3 step 1; `bench_tts.py` still contains Piper).
 
 ## Results Phase 2
 
@@ -185,34 +304,83 @@ LLM tests (need Ollama; close heavy apps first; `-u` shows the output live):
 - **Lessons**: rules in the prompt barely work for a 4B model, examples do. Exact wording matters:
   dropping "never apologise for being correct" made Jarvis apologise in 3 out of 3 runs.
 
+## Results Phase 3
+
+- **Step 0**: warming up the brain WITH the tool definitions: first answer 7.45 s → 0.4 s.
+- **Step 1 benchmark** (18 phrases in sir's voice, 3 runs, rules agreed before):
+  - STT: **faster-whisper base.en int8** chosen (WER 4.6% without the "Buizingen" phrase, 8.3% with it;
+    0.30 s per phrase; +74 MB). Apple on-device recognition is the alternative (WER 1.5%, +212 MB,
+    `engine = "apple"`).
+  - TTS: **Kokoro v1.0 int8, voice bm_george**, lean ONNX Runtime settings (ear 5/5, +114 MB instead of
+    +366 MB). Piper (ear 3/5) was plan B and was removed after the done test.
+- **Speaking while the model writes** (step 3.5, typed questions): first text → first sound 1.03 s
+  with whole sentences → 0.80 s with smaller first pieces. stop() silent within 0.11 s.
+- **Done test** (`test_voice.py`, step 6):
+
+  | | run 0 | final (first piece max 6 words) |
+  |---|---|---|
+  | WER without clip 08 | 4.6% | 4.6% |
+  | normal questions, key release → first audio | median 1.56 s, max 3.24 s (FAIL) | **median 1.49 s, max 2.12 s** |
+  | tool questions | median 2.57 s | median 2.45 s |
+  | RAM (this process) / swap growth | 389 MB / 0 MB | 363 MB / 162 MB |
+  | voice confirmation (clips 14-18) | 15/15 | 15/15 |
+
+  Live: 4/4 voice confirmations correct, quit_app ran only on the yes.
+- **Lessons**: measure the parts before tuning (where the latency goes: STT ~0.4 s, brain first word
+  ~0.4 s, waiting for the first piece, its TTS); the first piece of an answer decides the latency;
+  loudness alone cannot separate soft speech from room noise (they overlap), the STT can;
+  a decision rule must copy the conditions of the number it compares with (the 4.6% left out clip 08).
+
 ## Budgets (MacBook Air M1, 8 GB)
 
 | | |
 |---|---|
 | Context | 4096 tokens; max answer 512; safety margin 64 → budget 3520 |
-| Fixed prompt (personality + example turns + 9 tool definitions + short message) | 1998 tokens (was 2244 before step 6.3; ~117 tokens per tool definition) |
+| Fixed prompt (personality + example turns + 9 tool definitions + short message) | 1998 tokens (~117 tokens per tool definition) |
 | Left for history | ~1520 tokens (~8-10 turns); the oldest whole turns are trimmed |
-| RAM with the model loaded | ~0.8-0.95 GB available, swap ~1-3 GB (close Chrome/WhatsApp while working) |
-| Latency | normal answers: first word ~0.3 s; tool turns: ~1.5-2 s (tool calls are not streamed, then a second call for the answer) |
+| RAM | qwen3 in Ollama ~2.9 GB; voice Jarvis' own process (STT + TTS + Python) 363-389 MB at its peak; swap growth 0-162 MB during the done test (close Chrome/WhatsApp while working) |
+| Disk | `.venv` 310 MB; Kokoro model files 116 MB (data/models/kokoro); faster-whisper base.en 148 MB (Hugging Face cache) |
+| Latency, text | normal answers: first word ~0.3-0.5 s; tool turns: ~1.5-2 s |
+| Latency, voice (key release → first sound) | normal questions median 1.49 s (1.1-2.1 s); tool questions ~2.5 s (up to ~5.7 s with the weather tool) |
+| Start-up, voice | ~7.5 s (brain 0.2-0.6, STT 1.5, TTS 2.5, greeting); the first start after a long pause ~25 s (Ollama loads qwen3 from disk, keep_alive 10 min) |
 
-## Known limitations (local 4B model)
+## Known limitations
 
-- Invents facts with confidence (it once said Brazil won the 2018 World Cup). Fix later: Wikipedia tool or cloud brain.
+Local 4B model:
+- Invents facts with confidence (it once said Brazil won the 2018 World Cup; it claimed it had
+  opened the BBC website "earlier" when it had not). Fix later: Wikipedia tool or cloud brain.
+- Has no internet search: it cannot summarise news (e.g. a testimony "yesterday").
 - "Is it already past noon?" after an earlier time answer: reasons on the old time instead of calling
-  `get_time`. Examples and tool descriptions did not help. Structural fix: add the current time to every user message.
-- Describes the weather or "the sky" in greetings without a tool (3 out of 3 runs). A "no senses" rule
-  in the prompt did not help and was removed in step 6.3.
-- Adds invented commentary to tool results, e.g. "Turn the volume up a bit" → "which is actually a decrease"
-  (3 out of 3 runs after step 6.3). Suspects: the volume numbers in the example turns are read as history;
-  "Report only what they say, and nothing more" lost its last words in 6.3.
-- Sometimes ends with an offer of help, or copies wording from the example turns.
-- Writes larger numbers as digits despite the prompt ("40 percent", "4-2"). Fix in Phase 3: number-to-words before TTS.
-- The first answer after start-up can be slow (~9 s seen once): the warm-up runs without the tool definitions.
-  Fix in Phase 3: warm up with the tools.
+  `get_time`. Structural fix: add the current time to every user message.
+- Describes the weather or "the sky" in greetings without a tool, and invents a day ("a Friday
+  afternoon" on a Wednesday).
+- Adds invented commentary to tool results, e.g. "Turn the volume up a bit" → "which is actually a decrease".
+- Sometimes ends with an offer of help, or copies wording from the example turns
+  ("What is 18% of 50?" answered from the example turn, without the calculator).
+- Writes larger numbers as digits ("40 percent", "4-2"); for speech `normalize_for_speech()` turns
+  them into words, the text on screen keeps the digits.
+
+Voice:
+- **One freeze seen** (step 6, real use): after a recording Jarvis stopped responding, Control+C did
+  nothing and the microphone stayed on (orange dot). Cause unknown (probably stuck in the audio
+  driver while stopping the microphone, or in the STT). Next time: `kill -QUIT` (see Usage) before
+  closing the window, so the stack shows where.
+- Speech recognition misses words, more when speaking softly: "Jarvis" → "drivers", "Open Spotify" →
+  "opens potify", "thesis" → "teases", "octopuses" → "octopices", "Buizingen" is never recognised.
+  Idea: faster-whisper `hotwords` (check the WER).
+- Push-to-talk needs Enter twice (start and stop); the voice confirmation stops by itself after 6 s.
+  Real hold-to-talk needs Input Monitoring (later), the wake word comes in Phase 4.
+- Tool questions are slower (two brain calls + the tool): ~2.5 s, up to ~5.7 s with the weather.
+- AirPods or an iPhone as the default input break the microphone (`PortAudioError -9986`):
+  `python -m sounddevice` shows the default input (`>`); use the MacBook microphone.
+- The voice confirmation question is fixed per tool (`QUESTIONS` in confirm.py); only `quit_app` has one.
+
+Other:
 - `open_item` can take ~7 s when the browser is not running yet; the tool timeout is 10 s.
 - Spotify cannot search for songs (possible later via the Spotify Web API).
 - Python cannot kill a stuck thread: after a timeout Jarvis stops waiting; the real protection is the
   subprocess timeouts inside the tools.
-- Confirmation is a terminal y/N (Phase 3: a voice confirmation, same function).
 - Words that seem glued together ("notrunning") in text copied from the terminal are a copy artefact at
   line wraps, not the model: check the text in the log.
+- In an interactive run with `| tee`, use `tee -i`: otherwise Control+C also stops tee and Jarvis'
+  next print fails.
