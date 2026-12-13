@@ -10,6 +10,7 @@ All files: 16 kHz, mono, 16-bit.
 Usage (Terminal.app):
     python record_wake.py clips                   record every clip that has no WAV yet (40 + 10 check clips)
     python record_wake.py clips --redo soft_03    record that clip again
+    python record_wake.py clips --group speech_noise   only that group (step 2: questions of 10 s)
     python record_wake.py long room --minutes 45  normal room audio while you work (talking allowed)
     python record_wake.py long video --minutes 15 a video or music playing on the Mac's speakers
     python record_wake.py long jarvis --minutes 15  Jarvis reads his own past answers (logs/) out loud
@@ -61,7 +62,17 @@ LONG_GROUPS = {
 NEAR_MISSES = ["Jarvis.", "Hey Travis.", "Hey Charles.", "Hey drivers.", "Hey Siri.",
                "Hey Marvin.", "Hey Mavis.", "Service, please.", "Hey, are you there?", "I'll buy a jar of jam."]
 
-# (group, instruction, phrases): 10 clips per group
+# Phase 4 step 2 (end of speech): "Hey Jarvis + a question", with a SHORT natural pause at "..."
+QUESTIONS = [
+    "Hey Jarvis, what's the weather like... in Brussels tomorrow?",
+    "Hey Jarvis, open Spotify and... play some music.",
+    "Hey Jarvis, set the volume to... thirty percent.",
+    "Hey Jarvis, what is twelve percent of... eighty-five?",
+    "Hey Jarvis, explain what an ETF is... in two sentences.",
+]
+QUESTION_S = 10.0               # long enough for the question + a few seconds of silence after it
+
+# (group, instruction, phrases[, seconds]): clips of CLIP_S seconds unless the group says otherwise
 CLIP_GROUPS = [
     ("normal", "your normal voice", ["Hey Jarvis."] * 10),
     ("soft", "SOFTLY, as when someone is working next to you", ["Hey Jarvis."] * 10),
@@ -70,6 +81,11 @@ CLIP_GROUPS = [
     # added after plan A (two stages) was fixed: fresh clips to check it was not tuned on the first 40
     ("check_normal", "your normal voice (fresh check clips)", ["Hey Jarvis."] * 5),
     ("check_soft", "WHISPERED, like the soft group (fresh check clips)", ["Hey Jarvis."] * 5),
+    # step 2: say the question, pause SHORTLY at "...", then stay silent until the clip stops by itself
+    ("speech_noise", "normal voice WITH background sound (people talking, reels, TV); pause shortly at '...', "
+     "then stay silent until it stops", QUESTIONS * 2, QUESTION_S),
+    ("speech_quiet", "normal voice in a QUIET room; pause shortly at '...', then stay silent until it stops",
+     QUESTIONS * 2, QUESTION_S),
 ]
 
 SILENT_HINT = ("  The recording is pure silence: macOS probably blocked the microphone (System Settings > "
@@ -78,29 +94,31 @@ SILENT_HINT = ("  The recording is pure silence: macOS probably blocked the micr
 
 def all_clips() -> list[dict]:
     clips = []
-    for group, instruction, phrases in CLIP_GROUPS:
+    for group, instruction, phrases, *seconds in CLIP_GROUPS:
         for number, phrase in enumerate(phrases, start=1):
             clip_id = f"{group}_{number:02d}"
-            clips.append({"id": clip_id, "file": f"{clip_id}.wav", "group": group,
-                          "phrase": phrase, "instruction": instruction})
+            clips.append({"id": clip_id, "file": f"{clip_id}.wav", "group": group, "phrase": phrase,
+                          "instruction": instruction, "seconds": seconds[0] if seconds else CLIP_S})
     return clips
 
 
 def write_index() -> None:
     CLIP_DIR.mkdir(parents=True, exist_ok=True)
-    items = [{key: clip[key] for key in ("id", "file", "group", "phrase")} for clip in all_clips()]
+    items = [{key: clip[key] for key in ("id", "file", "group", "phrase", "seconds")} for clip in all_clips()]
     INDEX_FILE.write_text(json.dumps(items, indent=2) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- clips
 
-def record_clip() -> np.ndarray:
-    """Record exactly CLIP_S seconds; ">>> NOW" after LEAD_S. Returns mono float32 audio."""
-    input("  Press Enter to start (4 s, it stops by itself)...")
-    audio = sd.rec(int(CLIP_S * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="float32")
+def record_clip(seconds: float = CLIP_S) -> np.ndarray:
+    """Record exactly `seconds`; ">>> NOW" after LEAD_S. Returns mono float32 audio."""
+    input(f"  Press Enter to start ({seconds:g} s, it stops by itself)...")
+    audio = sd.rec(int(seconds * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="float32")
     time.sleep(LEAD_S)
     print("  >>> NOW", flush=True)
     sd.wait()
+    if seconds > CLIP_S:
+        print("  (stopped)")
     return audio[:, 0].copy()
 
 
@@ -113,7 +131,7 @@ def record_clips(todo: list[dict]) -> None:
             print(f"\n=== Group '{group}': {clip['instruction']} ===")
         while True:
             print(f'\n[{clip["id"]}] Say: "{clip["phrase"]}"')
-            audio = record_clip()
+            audio = record_clip(clip["seconds"])
             level = loudness_db(audio, SAMPLE_RATE)
             print(f"  loudest 50 ms {level:.0f} dB")
             if float(np.abs(audio).max()) == 0.0:
@@ -316,7 +334,7 @@ def long_minutes(group: str) -> float:
 
 def print_list() -> None:
     clips = all_clips()
-    for group, _, phrases in CLIP_GROUPS:
+    for group, _, phrases, *_ in CLIP_GROUPS:
         done = sum((CLIP_DIR / c["file"]).exists() for c in clips if c["group"] == group)
         print(f"  clips {group:<12} {done:2d} / {len(phrases)}")
     for group in LONG_GROUPS:
@@ -329,6 +347,7 @@ def main() -> None:
     parser.add_argument("group", nargs="?", choices=list(LONG_GROUPS), help="for long: room, video or jarvis")
     parser.add_argument("--minutes", type=float, default=15.0, help="for long: how many minutes (default 15)")
     parser.add_argument("--redo", nargs="+", metavar="ID", help="for clips: record these again, e.g. soft_03")
+    parser.add_argument("--group", dest="clip_group", help="for clips: only this group, e.g. speech_noise")
     parser.add_argument("--list", action="store_true", help="show what is recorded so far")
     args = parser.parse_args()
 
@@ -349,7 +368,8 @@ def main() -> None:
                     return
                 todo = [known[clip_id] for clip_id in args.redo]
             else:
-                todo = [c for c in clips if not (CLIP_DIR / c["file"]).exists()]
+                todo = [c for c in clips if not (CLIP_DIR / c["file"]).exists()
+                        and (args.clip_group is None or c["group"] == args.clip_group)]
             if not todo:
                 print("All clips are recorded. --redo ID records one again.")
                 return

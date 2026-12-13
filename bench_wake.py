@@ -158,6 +158,8 @@ def bench_clips(wake) -> list[dict]:
     index = json.loads((CLIP_DIR / "clips.json").read_text(encoding="utf-8"))
     results = []
     for clip in index:
+        if clip["group"].startswith("speech_"):      # step 2 (end of speech): not wake word clips
+            continue
         path = CLIP_DIR / clip["file"]
         if not path.exists():
             results.append({**clip, "missing": True})
