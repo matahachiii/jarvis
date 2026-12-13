@@ -16,3 +16,7 @@ pyobjc-framework-Speech==13.0  # alternative STT: macOS on-device speech recogni
 # Phase 3: text-to-speech (step 1 benchmark: Kokoro int8 with lean ONNX Runtime settings chosen)
 kokoro-onnx==0.6.1    # TTS (+ espeakng-loader, phonemizer); model files in data/models/kokoro/ (not in git)
 # piper-tts (plan B) removed in step 6: Kokoro passed the done test (test_voice.py)
+
+# Phase 4: always on (step 1 benchmark: pyopen-wakeword "hey_jarvis" + an STT check chosen)
+pyopen-wakeword==1.1.0   # wake word model + TFLite library in the wheel (macOS 15+), only numpy needed
+# onnxruntime (already installed with faster-whisper) also runs the reserve ONNX wake word engine

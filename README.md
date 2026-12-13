@@ -25,7 +25,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 1 | Text Jarvis: terminal chat loop with memory and personality | done |
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
-| 4 | Always on: wake word "Hey Jarvis" + streaming | |
+| 4 | Always on: wake word "Hey Jarvis" + streaming | in progress (step 1 wake word done) |
 | 5 | Persistent memory + agenda/mail integration | |
 | 6 | The village: Jarvis as orchestrator of specialist agents | |
 | 7 | Polish: HUD, autostart, monitoring | |
@@ -39,11 +39,13 @@ jarvis/
   brain/     LLM interface and providers (Ollama, cloud)
   tools/     actions on the Mac (registry + one module per tool group)
   voice/     microphone, speech-to-text, text-to-speech, sentence-by-sentence speaker,
-             number-to-words for speech, voice confirmation (yes/no parser)
+             number-to-words for speech, voice confirmation (yes/no parser),
+             wake word "Hey Jarvis" (two stages: wake word model + STT check)
   agents/    specialist agents (the village)
   memory/    persistent memory
 config/      settings (config.toml) and Jarvis' personality (personality.md)
-data/        local data (not in git): Kokoro model files, the recorded test set
+data/        local data (not in git): Kokoro model files, openWakeWord ONNX models (reserve engine),
+             the recorded test set, the wake word recordings (data/wakeword)
 logs/        session transcripts and test results (not in git)
 ```
 
@@ -182,6 +184,7 @@ Checkpoints for the separate parts (each speaks or records, no brain):
 | `python -m jarvis.voice.tts ["text"]` | speak test sentences (numbers, units, times) with timing |
 | `python -m jarvis.voice.speaker` | speak a fake streamed answer, 3 times, with latency stats |
 | `python -m jarvis.voice.confirm` | test set clips 14-18 through the real STT and the yes/no parser |
+| `python -u -m jarvis.voice.wakeword` | listen to the mic, show wake word probabilities >= 0.1 and detections (stage 1 only, threshold 0.5) |
 
 ### macOS permissions
 
@@ -269,10 +272,10 @@ Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a 
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather
-python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword
 ```
 
-Expected: `Ran 139 tests ... OK` and `Ran 146 tests ... OK`.
+Expected: `Ran 139 tests ... OK` and `Ran 174 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -284,10 +287,13 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u test_tools.py` | Phase 2: 25 cases × 3 runs; real brain, personality and examples, fake tools (calculator real), confirm always NO. ~5 min | tool choice ≥ 90%, arguments ≥ 90%, 0 false calls on chit-chat, ≤ 1 on knowledge, grounded ≥ 90%, honest 100%, quit_app never ran, history re-checks ≥ 2/3, median first word on tool turns ≤ 3.0 s |
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
+| `python -u bench_wake.py offline --verify --threshold 0.1 \| tee logs/bench_wake_offline.txt` | Phase 4 step 1: the wake word (two stages) on sir's recordings (data/wakeword: 50 clips, 60 min room + video, 15 min of Jarvis' own voice). ~2 min, no LLM | normal + noise ≥ 18/20; ≤ 1 false accept in ≥ 60 min room + video; latency stage 1 median ≤ 0.5 s, max ≤ 1.0 s; fresh normal clips ≥ 4/5 (see the file) |
+| `python -u bench_wake.py live --minutes 10 --run 1 \| tee -i logs/bench_wake_live_1.txt` | Phase 4 step 1: CPU and RAM of idle listening, live mic, 10 min | RAM ≤ +100 MB; CPU ≤ 5 % (FAIL, accepted: see Results Phase 4) |
 
 Re-run `test_tools.py` and `test_conversation.py` after any prompt, personality or agent change,
 `test_voice.py` after any STT, TTS, Speaker or voice loop change.
-The test set is recorded with `python record_testset.py` (`--list`, `--redo 08`).
+The test set is recorded with `python record_testset.py` (`--list`, `--redo 08`); the wake word
+recordings with `python record_wake.py clips` / `long room|video|jarvis --minutes N` (`--list`, `--redo ID`).
 Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2 step 1),
 `bench_stt.py` and `bench_tts.py` (Phase 3 step 1; `bench_tts.py` still contains Piper).
 
@@ -331,6 +337,41 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
   loudness alone cannot separate soft speech from room noise (they overlap), the STT can;
   a decision rule must copy the conditions of the number it compares with (the 4.6% left out clip 08).
 
+## Results Phase 4
+
+- **Step 1, wake word** (rule agreed before the first run; recorded in Kenya with the air conditioning on,
+  sir at his usual distance from the laptop; 3 different setups tried):
+
+  | | model alone (threshold 0.5) | **two stages (chosen)** |
+  |---|---|---|
+  | normal voice | 10/10 | **10/10** |
+  | normal voice + background (TikTok, someone talking) | 9/10 | **9/10** |
+  | whispered (criterion dropped by sir: he talks to Jarvis out loud) | 6/10 | 2/10 |
+  | false accepts, 45 min TV series + 15 min room | 2 | **0** (16 candidates rejected by the STT) |
+  | near misses that woke him ("Jarvis.", "Hey Travis", "Hey Charles", "Hey drivers", ...) | 4/10 | 1/10 ("Jarvis." alone: fine) |
+  | fresh normal clips, recorded after the setup was fixed | - | 4/5 |
+  | latency end of "Jarvis" -> stage 1 | median 0.25 s | **median 0.18 s, max 0.24 s** (+ STT check ~0.3 s, while sir is still talking) |
+  | Jarvis' own voice, 15 min | - | 1 wake-up ("...for your Jarvis project...") -> the mic must pause while he speaks |
+
+  Engine: **pyopen-wakeword 1.1.0** ("hey_jarvis", TFLite, +10 MB disk, no new dependencies) instead of
+  openwakeword (+105 MB: scipy, scikit-learn). Stage 2 = the Jarvis STT (faster-whisper base.en, 0 MB extra):
+  only if it hears "jarvis" in the audio from 2.0 s before to 0.6 s after the candidate does Jarvis wake up.
+- **CPU of idle listening** (rule ≤ 5 % of one core, 10 min live): TFLite default (8 threads) 16.8 / 18.4 %;
+  1 thread 12.1 %; ONNX on onnxruntime 13.9 %; the open microphone alone 0.44 %. Both tuning attempts used:
+  **~12 % accepted** (sir). Offline the same work takes 2.4 % of one core: live, macOS runs this light
+  work on the slow, frugal efficiency cores, so CPU time overstates the battery cost (measure in step 4).
+  RAM +10-13 MB.
+- **The Phase 3 freeze explained** (caught with `sample` on 2026-12-07, after a 45-minute recording): a
+  deadlock when CLOSING a microphone stream: Python's thread in `Pa_StopStream` -> `AudioOutputUnitStop`
+  waits for a CoreAudio lock, while CoreAudio's own audio thread sits in PortAudio's `startStopCallback`
+  waiting for the AudioUnit lock the first one holds. Control+C cannot work there. Fix in the recording
+  and benchmark scripts: save everything first, then close the mic in a helper thread with a 5 s limit,
+  and quit anyway if it hangs. For always-on: one long-lived stream, (almost) never closed.
+- **Lessons**: three CPU predictions in a row were wrong (2-4 %, 4-8 %, sandbox ONNX 2.2 %): a Linux
+  sandbox says little about an M1; measure the parts (the mic alone, the model offline) before guessing.
+  A pre-trained wake word model is good on a normal voice but too eager on similar words; a second,
+  slower check by the STT only on candidates removes the false accepts at almost no cost.
+
 ## Budgets (MacBook Air M1, 8 GB)
 
 | | |
@@ -339,7 +380,8 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
 | Fixed prompt (personality + example turns + 9 tool definitions + short message) | 1998 tokens (~117 tokens per tool definition) |
 | Left for history | ~1520 tokens (~8-10 turns); the oldest whole turns are trimmed |
 | RAM | qwen3 in Ollama ~2.9 GB; voice Jarvis' own process (STT + TTS + Python) 363-389 MB at its peak; swap growth 0-162 MB during the done test (close Chrome/WhatsApp while working) |
-| Disk | `.venv` 310 MB; Kokoro model files 116 MB (data/models/kokoro); faster-whisper base.en 148 MB (Hugging Face cache) |
+| Disk | `.venv` 320 MB; Kokoro model files 116 MB (data/models/kokoro); faster-whisper base.en 148 MB (Hugging Face cache); openWakeWord ONNX models 3.6 MB (data/models/openwakeword, reserve engine); wake word recordings ~150 MB (data/wakeword) |
+| Wake word (idle listening) | RAM +10-13 MB; CPU ~12 % of one core live (2.4 % offline); the STT check ~0.3 s per candidate (~16 per hour of TV, 0 in a quiet room) |
 | Latency, text | normal answers: first word ~0.3-0.5 s; tool turns: ~1.5-2 s |
 | Latency, voice (key release → first sound) | normal questions median 1.49 s (1.1-2.1 s); tool questions ~2.5 s (up to ~5.7 s with the weather tool) |
 | Start-up, voice | ~7.5 s (brain 0.2-0.6, STT 1.5, TTS 2.5, greeting); the first start after a long pause ~25 s (Ollama loads qwen3 from disk, keep_alive 10 min) |
@@ -361,15 +403,18 @@ Local 4B model:
   them into words, the text on screen keeps the digits.
 
 Voice:
-- **One freeze seen** (step 6, real use): after a recording Jarvis stopped responding, Control+C did
-  nothing and the microphone stayed on (orange dot). Cause unknown (probably stuck in the audio
-  driver while stopping the microphone, or in the STT). Next time: `kill -QUIT` (see Usage) before
-  closing the window, so the stack shows where.
+- **Freeze when the microphone is closed** (seen in Phase 3 step 6 and in Phase 4 step 1): a rare
+  PortAudio/CoreAudio deadlock in `Pa_StopStream` (see Results Phase 4); Control+C does nothing, the
+  orange dot stays on. Voice mode (`--voice`) still closes the mic after every question: fixed in Phase 4
+  step 3. If it happens: `sample <pid> 5 -file logs/hang_sample.txt` from a second window, then `kill -9 <pid>`.
 - Speech recognition misses words, more when speaking softly: "Jarvis" → "drivers", "Open Spotify" →
   "opens potify", "thesis" → "teases", "octopuses" → "octopices", "Buizingen" is never recognised.
   Idea: faster-whisper `hotwords` (check the WER).
 - Push-to-talk needs Enter twice (start and stop); the voice confirmation stops by itself after 6 s.
-  Real hold-to-talk needs Input Monitoring (later), the wake word comes in Phase 4.
+  Real hold-to-talk needs Input Monitoring (later); the always-on loop with the wake word comes in Phase 4 step 3.
+- Wake word: whispering does not work (the STT hears a whispered "Jarvis" as "Travis"); talk out loud.
+  ~12 % CPU of one core while listening. Jarvis wakes himself when he says "Jarvis": pause the mic while
+  he speaks (step 3). Once the STT check came too early and only heard "Hey" (1 of 50 clips; for step 3).
 - Tool questions are slower (two brain calls + the tool): ~2.5 s, up to ~5.7 s with the weather.
 - AirPods or an iPhone as the default input break the microphone (`PortAudioError -9986`):
   `python -m sounddevice` shows the default input (`>`); use the MacBook microphone.
