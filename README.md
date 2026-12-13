@@ -25,7 +25,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 1 | Text Jarvis: terminal chat loop with memory and personality | done |
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
-| 4 | Always on: wake word "Hey Jarvis" + streaming | in progress (step 1 wake word done) |
+| 4 | Always on: wake word "Hey Jarvis" + streaming | in progress (steps 1 wake word and 2 end of speech done) |
 | 5 | Persistent memory + agenda/mail integration | |
 | 6 | The village: Jarvis as orchestrator of specialist agents | |
 | 7 | Polish: HUD, autostart, monitoring | |
@@ -40,7 +40,8 @@ jarvis/
   tools/     actions on the Mac (registry + one module per tool group)
   voice/     microphone, speech-to-text, text-to-speech, sentence-by-sentence speaker,
              number-to-words for speech, voice confirmation (yes/no parser),
-             wake word "Hey Jarvis" (two stages: wake word model + STT check)
+             wake word "Hey Jarvis" (two stages: wake word model + STT check),
+             end of speech (Silero VAD + patience for unfinished sentences)
   agents/    specialist agents (the village)
   memory/    persistent memory
 config/      settings (config.toml) and Jarvis' personality (personality.md)
@@ -272,10 +273,10 @@ Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a 
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather
-python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint
 ```
 
-Expected: `Ran 139 tests ... OK` and `Ran 174 tests ... OK`.
+Expected: `Ran 139 tests ... OK` and `Ran 190 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -288,6 +289,7 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
 | `python -u bench_wake.py offline --verify --threshold 0.1 \| tee logs/bench_wake_offline.txt` | Phase 4 step 1: the wake word (two stages) on sir's recordings (data/wakeword: 50 clips, 60 min room + video, 15 min of Jarvis' own voice). ~2 min, no LLM | normal + noise ≥ 18/20; ≤ 1 false accept in ≥ 60 min room + video; latency stage 1 median ≤ 0.5 s, max ≤ 1.0 s; fresh normal clips ≥ 4/5 (see the file) |
+| `python -u bench_vad.py \| tee logs/bench_vad.txt` | Phase 4 step 2: end of speech on 20 "Hey Jarvis + question" clips of 10 s (data/wakeword/clips/speech_*: 10 quiet room, 10 at a pool with people and reels), reference = Whisper word timestamps. ~1 min, no LLM | never cut off 20/20; quiet: last word -> stop median ≤ 0.7 s, max ≤ 1.2 s (FAIL, accepted: ~1 s); background ≥ 8/10 within 2 s |
 | `python -u bench_wake.py live --minutes 10 --run 1 \| tee -i logs/bench_wake_live_1.txt` | Phase 4 step 1: CPU and RAM of idle listening, live mic, 10 min | RAM ≤ +100 MB; CPU ≤ 5 % (FAIL, accepted: see Results Phase 4) |
 
 Re-run `test_tools.py` and `test_conversation.py` after any prompt, personality or agent change,
@@ -361,6 +363,22 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
   **~12 % accepted** (sir). Offline the same work takes 2.4 % of one core: live, macOS runs this light
   work on the slow, frugal efficiency cores, so CPU time overstates the battery cost (measure in step 4).
   RAM +10-13 MB.
+- **Step 2, end of speech** (`jarvis/voice/endpoint.py`, rule agreed before the first run): Silero VAD v6,
+  which faster-whisper already ships (1.2 MB, 0 MB to install, ~0.3 % CPU while recording a question),
+  streamed in 32 ms frames (identical to faster-whisper's own call). Done after 0.6 s of silence, max 10 s.
+
+  | | first run (0.6 s silence) | **with patience (chosen)** |
+  |---|---|---|
+  | question arrives complete (pool / quiet) | 6/10 / - | **10/10 / 10/10** (2 marked "cut off" were measurement errors: "85%", "certain sizes") |
+  | background (pool: people, reels): stop within 2 s of the last word | 9/10 (median 0.90 s) | **9/10** (median 0.94 s) |
+  | quiet room: last word -> stop | - | median **0.96 s**, max 2.05 s (rule ≤ 0.7 / ≤ 1.2 s: FAIL, accepted by sir) |
+
+  Patience: the first run cut off 4 questions in sir's thinking pause ("set the volume to...", "what's the
+  weather like", "12% of", "what the ETF is"). Now, at 0.6 s of silence the STT transcribes the recording so
+  far; if it ends on "..." or on a word a question cannot end on (to, of, like, is, and, the, ...), Jarvis
+  waits until 1.6 s of silence or until sir talks again. Why ~1 s and not 0.6: the VAD still hears the
+  voice ~0.3-0.5 s after the last word. The transcript is ready at the stop, which saves the STT step
+  after it; sir judges the feel in step 3.
 - **The Phase 3 freeze explained** (caught with `sample` on 2026-12-07, after a 45-minute recording): a
   deadlock when CLOSING a microphone stream: Python's thread in `Pa_StopStream` -> `AudioOutputUnitStop`
   waits for a CoreAudio lock, while CoreAudio's own audio thread sits in PortAudio's `startStopCallback`
@@ -415,6 +433,10 @@ Voice:
 - Wake word: whispering does not work (the STT hears a whispered "Jarvis" as "Travis"); talk out loud.
   ~12 % CPU of one core while listening. Jarvis wakes himself when he says "Jarvis": pause the mic while
   he speaks (step 3). Once the STT check came too early and only heard "Hey" (1 of 50 clips; for step 3).
+- End of speech: ~1 s after the last word in a quiet room (up to ~2 s after a long thinking pause);
+  background voices (reels, TV) can keep it listening longer, at most 10 s. A pause after a word that
+  could end a question (e.g. "play some music... please") is still cut off: the patience only knows
+  unfinished-sounding words.
 - Tool questions are slower (two brain calls + the tool): ~2.5 s, up to ~5.7 s with the weather.
 - AirPods or an iPhone as the default input break the microphone (`PortAudioError -9986`):
   `python -m sounddevice` shows the default input (`>`); use the MacBook microphone.

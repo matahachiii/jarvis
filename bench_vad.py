@@ -34,6 +34,14 @@ UNFINISHED_WORDS: to, of, like, is, and, the, ...) Jarvis waits until 1.6 s of s
 talks again. Designed AFTER seeing these 4 cut-offs: the quiet clips (recorded later) are the real check.
 Stop times do not include the STT's own time (~0.3 s): live it runs while the recording goes on.
 --no-patience runs the first setup again.
+
+Attempt 1 result: pool 9/10 complete, quiet 9/10 complete, but both "cut offs" were measurement errors
+(the STT wrote "85%" -> now matched; "in two sentences" heard as "in certain sizes" also in the whole
+clip, so the reference was missing): in reality 20/20 complete. Background 9/10 within 2 s (PASS).
+Quiet: median +0.96 s, max +2.05 s (FAIL, rule <= 0.7 / <= 1.2 s): the VAD still hears the voice
+~0.3-0.5 s after the last word, then the 0.6 s silence starts; the 2.05 s = patience waiting twice
+after a 0.92 s pause. Decision of sir (2026-12-13): accept ~1 s and judge it by feel in step 3
+(the transcript is ready at the stop, which saves the STT step after it). Attempt 2 not used.
 """
 
 import argparse
@@ -83,7 +91,8 @@ def matches(token: str, last_word: str) -> bool:
     token = token.strip("-")
     if last_word == "percent" and "%" in token:
         return True
-    return token in LAST_WORD_FORMS.get(last_word, {last_word})
+    forms = LAST_WORD_FORMS.get(last_word, {last_word})
+    return token in forms or token.rstrip("%") in forms          # the STT once wrote "85%" for "eighty-five"
 
 
 def transcribe_words(model, audio: np.ndarray):
