@@ -29,8 +29,11 @@ at 2.4 %: live, macOS runs this light work on the slow, frugal efficiency cores)
 Two stages (VerifiedWakeWord, plan A after the first benchmark: the model alone missed whispers and
 woke up on "Hey Travis", "Hey Charles" and twice on a TV series):
   1. the wake word model with a LOW threshold (0.1) marks a candidate
-  2. 0.6 s later the STT (faster-whisper, already loaded for the questions) transcribes the audio from
-     2.0 s before to 0.6 s after the candidate; only if it heard "jarvis" does Jarvis wake up.
+  2. 0.6 s after the model's probability drops below that threshold again (the end of the "bump", at
+     most 1.0 s after the candidate) the STT (faster-whisper, already loaded for the questions)
+     transcribes the audio from 2.0 s before the candidate to then; only if it heard "jarvis" does
+     Jarvis wake up. (Step 1 used candidate + 0.6 s: once the candidate came so early that the STT
+     only heard "Hey"; waiting for the end of the bump fixes that, step 3.)
 
 Live checkpoint (Terminal.app):  python -u -m jarvis.voice.wakeword
 """
@@ -55,7 +58,8 @@ MEL_WINDOW = 76                          # mel frames per embedding (775 ms)
 WAKE_WINDOW = 16                         # embeddings per "hey jarvis" score (1.28 s)
 
 VERIFY_BEFORE_S = 2.0                    # stage 2 audio: from this long before the candidate...
-VERIFY_AFTER_S = 0.6                     # ...to this long after it (the rest of "Jarvis")
+VERIFY_AFTER_S = 0.6                     # ...to this long after the END of its bump (the rest of "Jarvis")
+MAX_BUMP_S = 1.0                         # a bump (steps >= threshold after the candidate) counts this long at most
 
 
 def to_int16_bytes(audio) -> bytes:
@@ -288,23 +292,24 @@ class Verdict:
 class VerifiedWakeWord:
     """
     Two-stage wake word: `detector` (with a low threshold) proposes candidates, `stt` checks them.
-    feed() keeps the last few seconds of audio; a candidate is checked as soon as VERIFY_AFTER_S of
-    audio after it has arrived. finish() checks the candidates still waiting (end of a recording).
+    feed() keeps the last few seconds of audio. A candidate is checked once its bump has ended (a step
+    below the threshold, or MAX_BUMP_S after the candidate) and VERIFY_AFTER_S of audio after the end
+    of the bump has arrived. finish() checks the candidates still waiting (end of a recording).
     Any STT error = rejected.
     """
 
     def __init__(self, detector: WakeWordDetector, stt, before_s: float = VERIFY_BEFORE_S,
-                 after_s: float = VERIFY_AFTER_S):
+                 after_s: float = VERIFY_AFTER_S, max_bump_s: float = MAX_BUMP_S):
         self.detector, self.stt = detector, stt
-        self.before_s, self.after_s = before_s, after_s
-        self.keep = int((before_s + after_s + 1.0) * SAMPLE_RATE)   # audio kept, in samples
+        self.before_s, self.after_s, self.max_bump_s = before_s, after_s, max_bump_s
+        self.keep = int((before_s + max_bump_s + after_s + 1.0) * SAMPLE_RATE)   # audio kept, in samples
         self.reset()
 
     def reset(self) -> None:
         self.detector.reset()
         self._audio = np.zeros(0, dtype=np.float32)
         self._start = 0                          # sample number (since the reset) of self._audio[0]
-        self._waiting: list[Detection] = []
+        self._waiting: list[dict] = []           # {"candidate": Detection, "bump_end": s, "ended": bool}
 
     def feed(self, audio) -> list[Verdict]:
         audio = np.asarray(audio, dtype=np.float32).reshape(-1)
@@ -313,7 +318,18 @@ class VerifiedWakeWord:
         if extra > 0:
             self._audio = self._audio[extra:]
             self._start += extra
-        self._waiting += self.detector.feed(audio)
+        first_step = self.detector.steps
+        for candidate in self.detector.feed(audio):
+            self._waiting.append({"candidate": candidate, "bump_end": candidate.at_s, "ended": False})
+        for index, prob in enumerate(self.detector.last_probabilities):
+            step_end = (first_step + index + 1) * STEP_S
+            for item in self._waiting:
+                if item["ended"] or step_end <= item["candidate"].at_s + 1e-9:
+                    continue
+                if prob >= self.detector.threshold and step_end - item["candidate"].at_s <= self.max_bump_s + 1e-9:
+                    item["bump_end"] = step_end
+                else:
+                    item["ended"] = True
         return self._check(final=False)
 
     def finish(self) -> list[Verdict]:
@@ -322,10 +338,11 @@ class VerifiedWakeWord:
     def _check(self, final: bool) -> list[Verdict]:
         end = self._start + len(self._audio)
         verdicts, still_waiting = [], []
-        for candidate in self._waiting:
-            stop = int(round((candidate.at_s + self.after_s) * SAMPLE_RATE))
-            if stop > end and not final:
-                still_waiting.append(candidate)
+        for item in self._waiting:
+            candidate = item["candidate"]
+            stop = int(round((item["bump_end"] + self.after_s) * SAMPLE_RATE))
+            if (not item["ended"] or stop > end) and not final:
+                still_waiting.append(item)
                 continue
             begin = max(int(round((candidate.at_s - self.before_s) * SAMPLE_RATE)), self._start)
             window = self._audio[begin - self._start:min(stop, end) - self._start]

@@ -12,8 +12,19 @@ measured on the 18 test set clips (step 4.1), the click of the Enter key reaches
 -24 dB, almost as high as speech (-6 to -17 dB), while its loudest 50 ms stays at -34 dB or
 lower (speech: -18 to -27 dB). A short click hardly moves a 50 ms average; a spoken syllable does.
 
+LiveMicrophone (Phase 4 step 3, always-on): ONE input stream that stays open for the whole session.
+Closing a stream can deadlock inside PortAudio/CoreAudio (caught with `sample` on 2026-12-07: the main
+thread in Pa_StopStream -> AudioOutputUnitStop waits for a CoreAudio lock that CoreAudio's own audio
+thread holds while it waits in PortAudio's startStopCallback; Control+C cannot help). So the always-on
+mic is opened once and closed once, at the end, by close_stream_safely(): in a helper thread with a
+time limit; if it hangs, the caller can still quit (os._exit) instead of freezing.
+
 Level checkpoint (Enter = start/stop, prints duration and loudness):  python -m jarvis.voice.microphone
 """
+
+import queue
+import threading
+from collections import deque
 
 import numpy as np
 import sounddevice as sd
@@ -83,6 +94,106 @@ class Microphone:
         audio = np.concatenate(self._chunks)[:, 0]   # list of (n, 1) blocks -> one flat vector
         self._chunks = []
         return audio
+
+
+def close_stream_safely(stream, timeout_s: float = 5.0) -> bool:
+    """Stop and close an audio stream in a helper thread. False if that did not finish in time (the deadlock)."""
+    done = threading.Event()
+
+    def worker() -> None:
+        try:
+            stream.stop()
+            stream.close()
+        except Exception:
+            pass
+        finally:
+            done.set()
+
+    threading.Thread(target=worker, daemon=True).start()
+    return done.wait(timeout_s)
+
+
+def _sounddevice_input(**kwargs):
+    return sd.InputStream(**kwargs)
+
+
+class LiveMicrophone:
+    """
+    Always-on microphone: start() once, read() block after block (80 ms), close() once.
+    The sound driver's thread only puts blocks in a queue; read() takes them out, counts the stream time
+    (time_s = seconds of audio read so far) and keeps the last history_s seconds for history().
+    discard(extra_s) forgets everything queued (heard while Jarvis was speaking) plus the next extra_s
+    seconds (his echo in the room), without closing the stream.
+    """
+
+    def __init__(self, sample_rate: int = 16_000, block: int = 1280, history_s: float = 8.0,
+                 stream_factory=None):
+        self.sample_rate, self.block = sample_rate, block
+        self._factory = stream_factory or _sounddevice_input
+        self._queue: queue.Queue = queue.Queue()
+        self._history = deque(maxlen=max(1, int(history_s * sample_rate / block) + 1))
+        self._skip = 0                      # samples still to drop after discard(extra_s)
+        self._stream = None
+        self.samples_read = 0
+
+    @property
+    def time_s(self) -> float:
+        return self.samples_read / self.sample_rate
+
+    def start(self) -> None:
+        if self._stream is not None:
+            return
+        self._stream = self._factory(samplerate=self.sample_rate, channels=1, dtype="float32",
+                                     blocksize=self.block, callback=self._callback)
+        self._stream.start()
+
+    def _callback(self, indata, frames, time_info, status) -> None:
+        self._queue.put(indata[:, 0].copy())    # audio thread: only hand the block over
+
+    def read(self, timeout_s: float = 0.5):
+        """The next block (1-D float32), or None if nothing arrived within timeout_s."""
+        while True:
+            try:
+                block = self._queue.get(timeout=timeout_s)
+            except queue.Empty:
+                return None
+            block = np.asarray(block, dtype=np.float32).reshape(-1)
+            if self._skip:
+                dropped = min(self._skip, len(block))
+                self._skip -= dropped
+                block = block[dropped:]
+                if not len(block):
+                    continue
+            self.samples_read += len(block)
+            self._history.append(block)
+            return block
+
+    def history(self, seconds: float) -> np.ndarray:
+        """The last `seconds` of audio that read() returned (less if there is not that much)."""
+        if not self._history:
+            return np.zeros(0, dtype=np.float32)
+        audio = np.concatenate(list(self._history))
+        return audio[-int(seconds * self.sample_rate):] if seconds > 0 else audio[:0]
+
+    def discard(self, extra_s: float = 0.0) -> int:
+        """Forget all queued audio and the next extra_s seconds; the history is cleared. Returns blocks dropped."""
+        dropped = 0
+        while True:
+            try:
+                self._queue.get_nowait()
+                dropped += 1
+            except queue.Empty:
+                break
+        self._history.clear()
+        self._skip = int(extra_s * self.sample_rate)
+        return dropped
+
+    def close(self, timeout_s: float = 5.0) -> bool:
+        """Close the stream (once). False if closing hung: then quit with os._exit, never wait for it."""
+        stream, self._stream = self._stream, None
+        if stream is None:
+            return True
+        return close_stream_safely(stream, timeout_s)
 
 
 def main() -> None:

@@ -371,6 +371,29 @@ class TestTwoStages(unittest.TestCase):
         self.assertEqual(len(wake.stt.windows[0]), int(3.0 * SAMPLE_RATE) - int(0.88 * SAMPLE_RATE))
         self.assertEqual(wake.finish(), [])                     # nothing checked twice
 
+    def test_window_waits_for_the_end_of_the_bump(self):
+        # threshold 0.1: candidate at step 36 (2.88 s), probabilities stay >= 0.1 until step 39, then drop
+        scores = QUIET + [0.0] * 30 + [0.3, 0.5, 0.9, 0.6, 0.0]
+        wake = VerifiedWakeWord(detector(scores, threshold=0.1, cooldown_s=2.0), FakeSTT("Hey Jarvis."))
+        audio = ramp(5.0)
+        verdicts = []
+        for start in range(0, len(audio), 1600):
+            verdicts += wake.feed(audio[start:start + 1600])
+        self.assertEqual(len(verdicts), 1)
+        self.assertAlmostEqual(verdicts[0].at_s, 36 * STEP_S)
+        # from 2.88 - 2.0 = 0.88 s to the end of the bump (step 39 = 3.12 s) + 0.6 s = 3.72 s
+        self.assertAlmostEqual(len(wake.stt.windows[0]) / SAMPLE_RATE, 3.72 - 0.88, places=2)
+
+    def test_a_long_bump_counts_1_s_at_most(self):
+        scores = QUIET + [0.0] * 30 + [0.9] * 40                 # stays high for 3.2 s
+        wake = VerifiedWakeWord(detector(scores, threshold=0.1, cooldown_s=5.0), FakeSTT("Hey Jarvis."))
+        audio = ramp(6.0)
+        verdicts = []
+        for start in range(0, len(audio), 1600):
+            verdicts += wake.feed(audio[start:start + 1600])
+        self.assertEqual(len(verdicts), 1)
+        self.assertAlmostEqual(len(wake.stt.windows[0]) / SAMPLE_RATE, 2.0 + 1.0 + 0.6, places=1)
+
     def test_reset_forgets_audio_and_candidates(self):
         wake = two_stage(QUIET + [0.0] * 30 + [0.9], "Jarvis")
         wake.feed(ramp(3.0))

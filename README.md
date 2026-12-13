@@ -25,7 +25,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 1 | Text Jarvis: terminal chat loop with memory and personality | done |
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
-| 4 | Always on: wake word "Hey Jarvis" + streaming | in progress (steps 1 wake word and 2 end of speech done) |
+| 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
 | 5 | Persistent memory + agenda/mail integration | |
 | 6 | The village: Jarvis as orchestrator of specialist agents | |
 | 7 | Polish: HUD, autostart, monitoring | |
@@ -34,7 +34,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 
 ```
 jarvis/
-  core/      chat loop (text), voice loop (push-to-talk), agent loop, conversation memory,
+  core/      chat loop (text), voice loop (push-to-talk), listen loop (always on), agent loop, conversation memory,
              personality, session log
   brain/     LLM interface and providers (Ollama, cloud)
   tools/     actions on the Mac (registry + one module per tool group)
@@ -187,6 +187,21 @@ Checkpoints for the separate parts (each speaks or records, no brain):
 | `python -m jarvis.voice.confirm` | test set clips 14-18 through the real STT and the yes/no parser |
 | `python -u -m jarvis.voice.wakeword` | listen to the mic, show wake word probabilities >= 0.1 and detections (stage 1 only, threshold 0.5) |
 
+### Always-on Jarvis ("Hey Jarvis")
+
+```bash
+python -m jarvis --listen              # in Terminal.app; with a log:  python -u -m jarvis --listen | tee -i logs/listen.txt
+```
+
+No keys: say **"Hey Jarvis, <question>"** at your normal voice (whispering does not work). Jarvis notices
+by himself when you stopped talking (~1 s after your last word; a thinking pause after "to", "of", "like",
+"is", ... is waited for) and answers out loud. Only "Hey Jarvis" -> he says "Yes, sir?" and listens
+for 6 s. A voice confirmation ("Shall I quit Notes, sir?") is answered by voice too (yes / no; silence = no).
+While he speaks the microphone keeps running but everything it hears is ignored (he must not wake himself).
+Control+C: while listening = quit; while recording = cancel; while he answers = stop the answer.
+Settings: `config.toml` `[voice.listen]`. One microphone stream stays open for the whole session and is
+closed once, safely (see "The Phase 3 freeze explained"). The orange microphone dot stays on.
+
 ### macOS permissions
 
 - **Microphone** (voice mode): System Settings > Privacy & Security > Microphone > Terminal.
@@ -273,10 +288,10 @@ Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a 
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather
-python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen
 ```
 
-Expected: `Ran 139 tests ... OK` and `Ran 190 tests ... OK`.
+Expected: `Ran 139 tests ... OK` and `Ran 206 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -379,6 +394,18 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
   waits until 1.6 s of silence or until sir talks again. Why ~1 s and not 0.6: the VAD still hears the
   voice ~0.3-0.5 s after the last word. The transcript is ready at the stop, which saves the STT step
   after it; sir judges the feel in step 3.
+- **Step 3, the always-on loop** (`jarvis/core/listen_loop.py`, `python -m jarvis --listen`): one long-lived
+  `LiveMicrophone`; two-stage wake word (the STT check now waits for the end of the model's "bump", max 1 s:
+  the step-1 clip where it only heard "Hey" now gets the whole word; offline benchmark unchanged: all PASS);
+  recording from 1 s before the wake word until end of speech (the patience check's transcript is reused as
+  the question: no second STT run); "Hey Jarvis" cut off the text; mic audio heard while Jarvis speaks
+  (+0.3 s echo) is thrown away. First live try (Kenya, room): 4/4 questions answered (time, volume with a
+  thinking pause, "Hey Jarvis" -> "Yes, sir?" -> question, quit Notes with a spoken "Yes please"), 0 self
+  wake-ups, Control+C closed cleanly; stop -> first sound 1.43 s (normal question), 2.4-3.5 s (tools).
+  Twice "Hey Jarvis" was rejected because the STT heard "They drive a certain volume to" / "Hey, Joseph":
+  sir had to say it again. **Postponed** (sir works in a bar, can't talk for a while): the step 3 live
+  checkpoint (10 questions >= 9/10, 0 self wake-ups, 15 min without freeze) and step 4 (30 min of real
+  use, battery/energy, the feel of the ~1 s end of speech).
 - **The Phase 3 freeze explained** (caught with `sample` on 2026-12-07, after a 45-minute recording): a
   deadlock when CLOSING a microphone stream: Python's thread in `Pa_StopStream` -> `AudioOutputUnitStop`
   waits for a CoreAudio lock, while CoreAudio's own audio thread sits in PortAudio's `startStopCallback`
@@ -433,6 +460,9 @@ Voice:
 - Wake word: whispering does not work (the STT hears a whispered "Jarvis" as "Travis"); talk out loud.
   ~12 % CPU of one core while listening. Jarvis wakes himself when he says "Jarvis": pause the mic while
   he speaks (step 3). Once the STT check came too early and only heard "Hey" (1 of 50 clips; for step 3).
+- Always on: sometimes "Hey Jarvis" must be said twice (the STT check misheard it, e.g. "Hey, Joseph").
+  Not yet tested for long sessions (step 3 checkpoint and step 4 postponed). The answer's audio output is
+  still opened and closed per answer (only the microphone is long-lived).
 - End of speech: ~1 s after the last word in a quiet room (up to ~2 s after a long thinking pause);
   background voices (reels, TV) can keep it listening longer, at most 10 s. A pause after a word that
   could end a question (e.g. "play some music... please") is still cut off: the patience only knows
