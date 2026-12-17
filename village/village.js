@@ -1,14 +1,16 @@
 /*
 village.js - the Jarvis village (Phase 6): Jarvis walks to an agent, the agent works, Jarvis walks back.
 
-Open village/index.html in a browser. No server and no internet needed.
+Two ways to open it:
+- double click village/index.html        demo: you press the buttons, no server and no internet needed
+- python -m jarvis.village              live: the village follows the real Jarvis (jarvis/village.py)
 
 How it works, from top to bottom:
 1. SETTINGS   where everything stands, how fast everybody walks
 2. MAP        points on the paths + which points are connected (a figure only walks along these lines)
 3. FIGURE     one character: walk, talk, stroll
-4. EVENTS     playEvent(event) acts out ONE tool line of the session log. The demo buttons send
-              made-up lines in exactly the same format; the real Jarvis will send his own later.
+4. EVENTS     playEvent(event) acts out ONE line of the session log. The demo buttons send made-up
+              lines; in live mode followJarvis() asks the server twice per second for the real ones.
 5. DRAWING    30 times per second: scene, buildings and figures from back to front, glow, bubbles
 */
 "use strict";
@@ -168,19 +170,35 @@ const FIGURES = {
 };
 
 // --- 4. EVENTS --------------------------------------------------------------------------------
-const WORKING = {                           // what the speech bubble says, per tool
+const WORKING = {                           // what the speech bubble says, per tool or agent
   agenda: "Checking the calendar...", mail: "Sorting the mail...", memory: "Let me write that down...",
   market: "Reading the charts...", research: "Looking it up...",
+  calculator: "Doing the maths...", get_time: "Checking the clock...", weather: "Looking at the sky...",
+  open_app: "Opening it...", open_item: "Opening it...", quit_app: "Closing it...",
+  search_files: "Searching your files...", spotify: "To the jukebox...", volume: "Turning the knob...",
 };
+const MAX_QUEUE = 3;                        // Jarvis is faster than his legs: drop the oldest jobs when it piles up
 const queue = [];
 const working = {};                         // house name -> true while somebody works there
 let running = false;
 
-/** Act out one tool line of the session log: { role: "tool", tool, agent, success, duration_s, ... } */
+/**
+ * Act out one line of the session log:
+ * { role: "user" }       sir asked something: Jarvis thinks
+ * { role: "tool", tool, agent, success, declined, duration_s }   somebody has to work
+ * { role: "assistant" }  the answer is there
+ */
 function playEvent(event) {
-  if (event.role !== "tool") return;
-  queue.push(event);
-  if (!running) runQueue();
+  const jarvis = FIGURES.jarvis;
+  if (event.role === "tool") {
+    queue.push(event);
+    if (queue.length > MAX_QUEUE) queue.shift();
+    if (!running) runQueue();
+  } else if (!running && event.role === "user") {
+    jarvis.say("Hmm, let me think...", 12, HOUSES.town_hall.accent);
+  } else if (!running && event.role === "assistant" && jarvis.bubble) {
+    jarvis.say("There you are, sir.", 2, HOUSES.town_hall.accent);
+  }
 }
 
 async function runQueue() {
@@ -213,10 +231,11 @@ async function actOut(event, jarvis) {
   await wait(seconds);
   working[known.house] = false;
   const ok = event.success !== false;
-  agent.say(ok ? "Done!" : "That did not work...", 1.5, ok ? house.accent : "#ff6b6b");
+  if (event.declined) agent.say("As you wish, sir.", 1.5, house.accent);
+  else agent.say(ok ? "Done!" : "That did not work...", 1.5, ok ? house.accent : "#ff6b6b");
   await wait(1.2);
   if (!alone) agent.live();
-  setStatus(`${house.label}: ${ok ? "done" : "failed"}`);
+  setStatus(`${house.label}: ${event.declined ? "cancelled" : ok ? "done" : "failed"}`);
 }
 
 // Demo lines: same fields as a real line in logs/session_*.jsonl (numbers made up).
@@ -227,6 +246,25 @@ const DEMO = [
   { button: "Memory",   role: "tool", tool: "memory",   agent: "memory",   success: true,  duration_s: 0.01 },
   { button: "Mail (fails)", role: "tool", tool: "mail", agent: "mail",     success: false, duration_s: 10 },
 ];
+
+/** Live mode: ask the server (jarvis/village.py) for new log lines, twice per second. */
+async function followJarvis() {
+  let next = "";                            // empty = "start from now": old lines are not played again
+  let connected = null;
+  for (;;) {
+    try {
+      const answer = await (await fetch(`/events?after=${next}`)).json();
+      next = answer.next;
+      if (connected !== true) setStatus("Live: ask Jarvis something");
+      connected = true;
+      answer.events.forEach(playEvent);
+    } catch {
+      if (connected !== false) setStatus("Live server stopped: run python -m jarvis.village");
+      connected = false;
+    }
+    await new Promise(done => setTimeout(done, 500));
+  }
+}
 
 // --- 5. DRAWING -------------------------------------------------------------------------------
 const $ = id => document.getElementById(id);
@@ -376,6 +414,7 @@ loadImages().then(() => {
   addEventListener("resize", fitVillage);
   Object.values(FIGURES).forEach(figure => figure.live());
   requestAnimationFrame(tick);
+  if (["127.0.0.1", "localhost"].includes(location.hostname)) followJarvis();
 }).catch(error => {
   $("stage").innerHTML = '<p id="error"></p>';
   $("error").textContent = `${error.message}. Run "python build_village.py" in the Jarvis folder, then reload this page.`;

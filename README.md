@@ -27,7 +27,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
-| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | |
+| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | in progress: the page (placeholder figures) and the live link with Jarvis are built; next: real character art, market and research agents |
 | 7 | Polish: HUD, autostart, monitoring | |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
@@ -45,6 +45,9 @@ jarvis/
              end of speech (Silero VAD + patience for unfinished sentences)
   agents/    specialist agents (the village)
   memory/    persistent memory: facts sir asked Jarvis to remember (data/memory/memory.json)
+  village.py small local web server: shows the village live (python -m jarvis.village)
+village/     the village page: index.html, village.js (animation), sprites.js (all pictures, made by build_village.py)
+assets/      village/raw = original art, never edited; village/sprites = the small game versions
 config/      settings (config.toml) and Jarvis' personality (personality.md)
 data/        local data (not in git): Kokoro model files, openWakeWord ONNX models (reserve engine),
              the recorded test set, the wake word recordings (data/wakeword), sir's memory (data/memory)
@@ -204,6 +207,22 @@ Control+C: while listening = quit; while recording = cancel; while he answers = 
 Settings: `config.toml` `[voice.listen]`. One microphone stream stays open for the whole session and is
 closed once, safely (see "The Phase 3 freeze explained"). The orange microphone dot stays on.
 
+### The village (live view)
+
+```bash
+python -m jarvis.village        # window 1: opens http://127.0.0.1:8765 in the browser
+python -m jarvis                # window 2: Jarvis as usual (also with --voice or --listen)
+```
+
+Ask Jarvis something and watch him walk to the agent that does the work. The server only follows new lines in
+`logs/session_*.jsonl`; Jarvis' own code does not know about it and works the same without it. Only this Mac can
+open the page, and the page only gets agent, tool, success and duration: never the question, the answer or the calendar.
+Tools take 0.06-0.7 s, too short to see, so the village plays them slower (at least 2.6 s of work plus walking) and runs
+behind the real answer; when more than 3 jobs wait, the oldest are dropped.
+
+- Demo without Jarvis or server: double click `village/index.html` and press the buttons.
+- New art: put it in `assets/village/raw`, run `python build_village.py` (needs Pillow, not in requirements.txt).
+
 ### macOS permissions
 
 - **Microphone** (voice mode): System Settings > Privacy & Security > Microphone > Terminal.
@@ -293,11 +312,11 @@ log[log$role == "tool", c("timestamp", "tool", "confirmed", "success", "duration
 Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a few seconds):
 
 ```bash
-python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit
+python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit
 python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen
 ```
 
-Expected: `Ran 205 tests ... OK` and `Ran 206 tests ... OK`.
+Expected: `Ran 223 tests ... OK` and `Ran 206 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
