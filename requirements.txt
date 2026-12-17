@@ -20,3 +20,6 @@ kokoro-onnx==0.6.1    # TTS (+ espeakng-loader, phonemizer); model files in data
 # Phase 4: always on (step 1 benchmark: pyopen-wakeword "hey_jarvis" + an STT check chosen)
 pyopen-wakeword==1.1.0   # wake word model + TFLite library in the wheel (macOS 15+), only numpy needed
 # onnxruntime (already installed with faster-whisper) also runs the reserve ONNX wake word engine
+
+# Phase 5: agenda (step 2 benchmark: EventKit 0.01 s per week vs AppleScript 22 s)
+pyobjc-framework-EventKit==13.0   # read the Calendar app's events (7 KB; pyobjc-core + Cocoa already installed)

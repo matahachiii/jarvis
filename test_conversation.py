@@ -11,6 +11,9 @@ pressure), trimming (a long conversation stays within the context budget) and sp
 Ends with a PASS/FAIL per check.
 
 Run:  python -u test_conversation.py
+      python -u test_conversation.py --without agenda    (diagnosis: the same test without that tool's definition)
+      python -u test_conversation.py --without agenda memory    ("memory" also leaves out the memory message:
+                                                                  the Phase 4 situation)
 """
 
 import re
@@ -65,10 +68,13 @@ def never(tool, args) -> bool:
     return False
 
 
+WITHOUT = sys.argv[sys.argv.index("--without") + 1:] if "--without" in sys.argv else []   # diagnosis only
+
+
 def new_conversation(system_prompt: str, context_length: int, max_tokens: int) -> Conversation:
     """A conversation exactly like the chat loop builds it: system prompt + pinned example turns."""
     return Conversation(system_prompt, context_length, max_tokens, examples=example_turns(),
-                        memory=memory_block([]))   # empty memory (Phase 5): reproducible
+                        memory=None if "memory" in WITHOUT else memory_block([]))   # empty memory (Phase 5)
 
 
 def ask(brain, conversation: Conversation, tools, text: str) -> dict:
@@ -107,6 +113,11 @@ def main() -> None:
     context_length = brain_cfg.get("context_length", 4096)
     max_tokens = brain_cfg.get("max_tokens", 512)
     tools = build_fake_registry()
+    for name in WITHOUT:   # diagnosis (Phase 5 step 2): does this tool's definition change the behaviour?
+        tools._tools.pop(name, None)
+    if WITHOUT:
+        print(f"Diagnosis: tools left out: {', '.join(WITHOUT)}"
+              + ("; no memory message" if "memory" in WITHOUT else ""))
 
     # =========================================================
     # 2. Scripted conversation

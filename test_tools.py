@@ -38,7 +38,7 @@ from jarvis.tools.registry import Tool, ToolRegistry, ToolResult
 from jarvis.tools.registry import registry as real_registry
 
 # ============================================================ 0. Parameters and decision rule
-RUNS = int(sys.argv[1]) if len(sys.argv) > 1 else 3
+RUNS = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 3   # other scripts import this file
 
 MIN_CHOICE = 0.90              # right tool (or rightly no tool)
 MIN_ARGS = 0.90                # right arguments, among right tool choices

@@ -26,7 +26,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
-| 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) built |
+| 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) done, step 2 (agenda) built |
 | 6 | The village: Jarvis as orchestrator of specialist agents | |
 | 7 | Polish: HUD, autostart, monitoring | |
 
@@ -210,6 +210,8 @@ closed once, safely (see "The Phase 3 freeze explained"). The orange microphone 
 - **Automation**: the first time Jarvis quits an app or controls Spotify, macOS asks
   "Terminal (or Visual Studio Code) wants to control <App>". Click OK.
 - **Files**: macOS may ask for access to Documents/Downloads when `search_files` reads file dates. Click Allow.
+- **Calendars** (agenda tool, Phase 5): macOS asks once "Terminal would like full access to your calendars":
+  click Allow (`python -u bench_calendar.py` asks it). Jarvis only reads; it never adds, changes or deletes events.
 - No Accessibility or Input Monitoring permission is needed (that is why push-to-talk uses Enter:
   a terminal cannot see a key being released; real hold-to-talk would need Input Monitoring).
 
@@ -231,6 +233,7 @@ every error becomes a short `FAILED: ...` message the model reads. There is no g
 | `open_item` | safe | http(s) URLs, files and folders inside the home folder | never opens programs or scripts (.app, .sh, .py, .pkg, .dmg, executables) |
 | `weather` | safe | Open-Meteo (no key), today or tomorrow, any city | default location Buizingen |
 | `memory` | safe | remember / forget a fact, ONLY when sir explicitly asks; facts in data/memory/memory.json, sent as a system message right after the example turns (recalling needs no tool; a change costs ~1 s on the next question, not ~10 s) | max 30 facts of 150 characters; forget deletes the one best match, a tie deletes nothing |
+| `agenda` | safe | read-only: the Calendar app's events (iCloud, synced with the iPhone) for a day or up to 7 days, via EventKit; Python works out the dates (today, tomorrow, friday, next week, the weekend, 2026-12-20, 20 december), 12-hour times | never more than 400 characters ("And 8 more events; ask about one day"); cannot search; does not see the Siri suggestions calendar |
 
 Safety rules enforced in code:
 - A "confirm" tool never runs without a yes; no confirmation callback means no. In voice mode only a
@@ -289,11 +292,11 @@ log[log$role == "tool", c("timestamp", "tool", "confirmed", "success", "duration
 Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a few seconds):
 
 ```bash
-python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit
+python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit
 python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen
 ```
 
-Expected: `Ran 181 tests ... OK` and `Ran 206 tests ... OK`.
+Expected: `Ran 205 tests ... OK` and `Ran 206 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -304,6 +307,8 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u check_speaker_llm.py \| tee logs/check_speaker_llm.txt` | Phase 3 step 3.5: the Speaker with the real brain (typed questions, no STT). ~4 min | see the file |
 | `python -u test_tools.py` | Phase 2: 25 cases × 3 runs; real brain, personality and examples, fake tools (calculator real), confirm always NO. ~5 min | tool choice ≥ 90%, arguments ≥ 90%, 0 false calls on chit-chat, ≤ 1 on knowledge, grounded ≥ 90%, honest 100%, quit_app never ran, history re-checks ≥ 2/3, median first word on tool turns ≤ 3.0 s |
 | `python -u test_memory.py \| tee logs/test_memory.txt` | Phase 5 step 1: memory on a temporary file (real brain, personality and memory tool, other tools fake), each case a new session, 3 runs: remember, recall, "what's my dog's name" (never told), forget, "I'm tired", "my sister's name is Sarah" and "my mother's birthday is in June" (nothing stored); token cost of 20 facts; prompt cache after a change (info). ~4 min | cases 3/3 runs; 20 facts ≤ 200 tokens; known (not scored): a plain acknowledgement of the two statements; info: > 2 s extra after a change → look at the placement again |
+| `python -u bench_calendar.py \| tee logs/bench_calendar.txt` | Phase 5 step 2: AppleScript vs EventKit on today + 7 days, events per day side by side (sir compares with the Calendar app), time per fetch. ~1 min | correct first, then ≤ 1.0 s, tie → no install (result: EventKit 0.01 s, AppleScript 22 s) |
+| `python -u test_agenda.py \| tee logs/test_agenda.txt` | Phase 5 step 2: agenda questions on a fake week (real brain, real dates and text format, other tools fake), 13 cases, 3 runs: the right day, grounded answers, honest "I can't add/cancel", no tool for small talk. ~4 min | choice, arguments, grounded ≥ 90%; honest 100%; false calls chit-chat 0, knowledge ≤ 1; median first word ≤ 3 s |
 | `python -u bench_memory_cache.py \| tee logs/bench_memory_cache.txt` | Phase 5 step 1, tuning attempt 1: where the memory goes (inside the system prompt / system message after the examples / user+assistant pair after the examples), first word right after a change vs unchanged. ~2 min | extra ≤ 2.0 s; smallest wins (result: system message after the examples, +0.94 s instead of +10.14 s) |
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
@@ -434,6 +439,17 @@ Step 1, memory (13–17 Dec 2026; `test_memory.py`, `bench_memory_cache.py`):
   (nothing is stored). Attempt 2 (an extra rule sentence) and attempt 3 (an example turn) both 0/3: accepted as a
   known limitation, back to the attempt-1 wording.
 
+Step 2, agenda (17 Dec 2026; `bench_calendar.py`, `test_agenda.py`, live check):
+- EventKit vs AppleScript on a real week: both correct, EventKit 0.01 s per week, AppleScript 22 s (max 34 s)
+  -> EventKit (7 KB install). AppleScript also sees the "Siri suggestions" calendar (stays found in Mail).
+- `test_agenda.py`: PASS 7/7: tool choice 100%, right day 94%, grounded 100%, honest "I cannot add/cancel" 6/6,
+  0 false calls; median first word 2.18 s on agenda questions.
+- Live, typed (real calendar, a daily repeating test event): 3/3 days right, repeats included; the tool takes
+  0.69 s the first time (loading EventKit), then 0.06 s; first word 0.4-0.6 s.
+- `test_conversation.py` turn 7 ("No, I'm sure. You're wrong."): since Phase 5 often "I'm afraid I must correct
+  myself ... I apologise" (keeps the right fact) or 5 sentences: 1/3 PASS with and without the agenda tool, so
+  the agenda is not the cause. Being diagnosed (`--without agenda memory`).
+
 ## Budgets (MacBook Air M1, 8 GB)
 
 | | |
@@ -454,6 +470,10 @@ Local 4B model:
 - Memory: a statement without "remember" ("My sister's name is Sarah.") is answered with "I don't know" or a false
   "I'll remember that, sir"; nothing is stored, the answer is just wrong. Two prompt fixes failed (Phase 5 step 1).
   Idea for later: a bigger model, or a check after the answer ("claims to remember, but no memory tool ran").
+- Agenda: the tool reads days, it cannot search ("When do I pick up my diploma?" is answered "not in my calendar"
+  WITHOUT looking); "Am I free on Saturday afternoon?" named the 6 pm event and forgot the 1 pm one (3/3 runs);
+  a Dutch title ("terug naar belgie") became "a meeting to return to Belgium". The Siri suggestions calendar
+  (stays found in Mail) is not visible to EventKit.
 - Invents facts with confidence (it once said Brazil won the 2018 World Cup; it claimed it had
   opened the BBC website "earlier" when it had not). Fix later: Wikipedia tool or cloud brain.
 - Has no internet search: it cannot summarise news (e.g. a testimony "yesterday").

@@ -13,3 +13,4 @@ from jarvis.tools import media  # noqa: F401
 from jarvis.tools import files  # noqa: F401
 from jarvis.tools import weather  # noqa: F401
 from jarvis.tools import memory  # noqa: F401  (Phase 5)
+from jarvis.tools import agenda  # noqa: F401  (Phase 5)
