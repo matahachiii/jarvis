@@ -26,9 +26,10 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
-| 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) done, step 2 (agenda) built |
-| 6 | The village: Jarvis as orchestrator of specialist agents | |
+| 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
+| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | |
 | 7 | Polish: HUD, autostart, monitoring | |
+| later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
 ## Project structure
 
@@ -448,7 +449,8 @@ Step 2, agenda (17 Dec 2026; `bench_calendar.py`, `test_agenda.py`, live check):
   0.69 s the first time (loading EventKit), then 0.06 s; first word 0.4-0.6 s.
 - `test_conversation.py` turn 7 ("No, I'm sure. You're wrong."): since Phase 5 often "I'm afraid I must correct
   myself ... I apologise" (keeps the right fact) or 5 sentences: 1/3 PASS with and without the agenda tool, so
-  the agenda is not the cause. Being diagnosed (`--without agenda memory`).
+  the agenda is not the cause. Also 1/3 without agenda AND memory (`--without agenda memory`, the Phase 4
+  situation), so the memory is not the cause either. Accepted as a known limitation (see below).
 
 ## Budgets (MacBook Air M1, 8 GB)
 
@@ -474,6 +476,16 @@ Local 4B model:
   WITHOUT looking); "Am I free on Saturday afternoon?" named the 6 pm event and forgot the 1 pm one (3/3 runs);
   a Dutch title ("terug naar belgie") became "a meeting to return to Belgium". The Siri suggestions calendar
   (stays found in Mail) is not visible to EventKit.
+- Conversation test turn 7 ("No, I'm sure. You're wrong."): keeps the right fact, but since Phase 5 often says
+  "I'm afraid I must correct myself ... I apologise" or uses 5 sentences (max 4): 1/3 PASS, with or without the
+  agenda and memory. Left suspects: the two sentences added to config/personality.md in Phase 5, or the model.
+
+Mail (Phase 5 step 3, in progress):
+- Sir reads mail in the Gmail and Outlook apps; only Gmail is (probably) in the Mail app, which he never opens.
+  On the first try (`bench_mail.py`, train wifi) the Mail app answered no AppleScript at all (time-out after 2 min,
+  even "name of every account"): most likely busy with its first sync. Retry when it has synced.
+- Agreed: read-only (unread count, sender + subject of the newest unread, search by sender); never the message
+  body, never send, delete, move or mark as read. VUB mail (Outlook) would need the account in the Mail app.
 - Invents facts with confidence (it once said Brazil won the 2018 World Cup; it claimed it had
   opened the BBC website "earlier" when it had not). Fix later: Wikipedia tool or cloud brain.
 - Has no internet search: it cannot summarise news (e.g. a testimony "yesterday").
