@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jarvis village</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root { --navy:#0a0e26; --panel:#1c2a49; --stone:#3d4877; --ink:#f3f7ff; --soft:#b9c4e6; --cyan:#94f3f5; --gold:#facc6b; }
+* { box-sizing:border-box; }
+html, body { height:100%; }
+body { margin:0; background:var(--navy); color:var(--ink); font:15px/1.4 ui-monospace,Menlo,Consolas,monospace; display:flex; flex-direction:column; }
+#stage { flex:1; min-height:0; display:grid; place-items:center; overflow:hidden; }
+#village { position:relative; aspect-ratio:1536/1274; container-type:inline-size; }
+canvas { display:block; width:100%; height:100%; }
+.bubble { position:absolute; transform:translate(-50%,-100%); max-width:min(60%,330px); width:max-content; background:var(--ink); color:var(--navy);
+  border:3px solid var(--navy); box-shadow:0 0 0 2px var(--accent,var(--cyan)); padding:4px 8px; font-size:clamp(11px,1.75cqw,17px); line-height:1.25; pointer-events:none; }
+.bubble::after { content:""; position:absolute; left:50%; bottom:-9px; width:8px; height:8px; margin-left:-4px; background:var(--ink); box-shadow:0 3px 0 var(--navy); }
+.house { position:absolute; background:none; border:0; padding:0; cursor:pointer; }
+.house:focus-visible { outline:3px solid var(--gold); }
+#panel { background:var(--panel); padding:10px 14px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+#panel button { min-height:44px; padding:6px 12px; border:2px solid var(--stone); background:var(--navy); color:var(--ink); font:inherit; cursor:pointer; }
+#panel button:hover { border-color:var(--cyan); }
+#panel button[aria-pressed=true] { background:var(--cyan); color:var(--navy); border-color:var(--cyan); }
+#panel button:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
+#status { color:var(--soft); margin-left:auto; min-width:16ch; }
+#error { padding:24px; max-width:60ch; }
+</style>
+</head>
+<body>
+<main id="stage"><div id="village"><canvas id="canvas" width="1536" height="1274" role="img" aria-label="Pixel-art village with Jarvis and his agents"></canvas></div></main>
+<div id="panel"><span id="buttons" style="display:contents"></span><button id="auto" aria-pressed="false">Auto demo</button><span id="status" role="status">Demo: played events</span></div>
+<script src="sprites.js"></script>
+<script src="village.js"></script>
+</body>
+</html>
