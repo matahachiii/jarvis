@@ -5,6 +5,8 @@ Type a message and Jarvis streams his answer back, word by word. When a request
 needs a tool, the call is shown dimmed; "confirm" tools ask y/n first (default no).
 Commands start with "/" (type /help). Ctrl+C stops an answer; at the prompt it quits.
 Every session is saved as a JSONL transcript in logs/, with one "tool" line per tool call.
+Phase 5: after sir asked Jarvis to remember or forget something, answer() swaps the memory
+message of the conversation (refresh_memory); /memory shows what Jarvis remembers.
 
 The voice loop (jarvis/core/voice_loop.py, `python -m jarvis --voice`) reuses answer(),
 handle_command(), create_conversation() and start_brain() from this file, so text and
@@ -14,11 +16,12 @@ confirmation (instead of the typed y/N below) in voice mode.
 
 import readline  # noqa: F401  (importing it is enough: input() gets arrow-key history and line editing)
 import time
+from datetime import datetime, timedelta
 
 from jarvis.brain import create_brain
 from jarvis.core.agent import run_turn
 from jarvis.core.config import load_config
-from jarvis.core.conversation import Conversation
+from jarvis.core.conversation import Conversation, estimate_tokens
 from jarvis.core.personality import example_turns, load_system_prompt
 from jarvis.core.session_log import SessionLog
 from jarvis.tools.registry import ToolRegistry, registry
@@ -26,7 +29,8 @@ from jarvis.tools.registry import ToolRegistry, registry
 HELP = """  Commands:
     /help    show this help
     /tools   list the tools Jarvis can use
-    /reset   forget the conversation (the personality stays)
+    /reset   forget the conversation (the personality and the memory stay)
+    /memory  show what Jarvis remembers (data/memory/memory.json)
     /stats   timing and tokens of the last answer, current history size
     /exit    quit (also /quit, Ctrl+D, or Ctrl+C at the prompt)
   Ctrl+C while Jarvis is answering stops the answer."""
@@ -48,15 +52,21 @@ def describe_call(name: str, args) -> str:
 
 
 def log_tool_run(log: SessionLog, tools: ToolRegistry, name: str, args, result) -> None:
-    """One "tool" line in the session log per tool call, also for refused and failed ones."""
+    """
+    One "tool" line in the session log per tool call, also for refused and failed ones.
+    agent + started + duration_s = who worked, from when, how long: what the visual village (Phase 6) animates.
+    """
     tool = tools.get(name)
+    started = datetime.now() - timedelta(seconds=result.duration_s)   # logged right after the tool ended
     log.log("tool", describe_call(name, args),
             tool=name,
+            agent=tool.agent if tool else None,  # e.g. "memory"; None = the model asked for a tool that does not exist
             arguments=args,
-            risk=tool.risk if tool else None,   # None = the model asked for a tool that does not exist
+            risk=tool.risk if tool else None,
             confirmed=result.confirmed,         # None = no confirmation needed (safe tool)
             success=result.success,
             message=result.message,
+            started=started.isoformat(timespec="milliseconds"),
             duration_s=result.duration_s)       # the tool itself only, not sir's y/N time
 
 
@@ -131,6 +141,50 @@ def print_tools(tools: ToolRegistry) -> None:
         print(f"  {tool_name:<14} [{t.risk}]  {t.description}")
 
 
+def print_memory() -> None:
+    """/memory: the saved facts and what they cost in the prompt (no LLM needed)."""
+    from jarvis.memory.store import MemoryFileError, memory_block
+    from jarvis.tools import memory as memory_tool   # imported here: importing jarvis.tools registers every tool
+    store = memory_tool.store
+    try:
+        facts = store.facts()
+    except MemoryFileError as error:
+        print(f"  {error}  ({store.path})")
+        return
+    print(f"  Memory: {len(facts)} of {store.max_facts} facts, ~{estimate_tokens(memory_block(facts))} tokens "
+          f"in the prompt (estimate)  ({store.path})")
+    for number, item in enumerate(facts, start=1):
+        print(f"  {number:>3}. {item['fact']}  (saved {item.get('added', '?')})")
+
+
+def memory_changes() -> int:
+    """How often the memory file was changed in this session (the store counts its own writes)."""
+    from jarvis.tools import memory as memory_tool
+    return memory_tool.store.changes
+
+
+def current_memory() -> str:
+    """Sir's saved facts as the memory message of a conversation (jarvis/memory/store.py)."""
+    from jarvis.tools import memory as memory_tool
+    return memory_tool.store.prompt_block()
+
+
+def refresh_memory(conversation: Conversation, log: SessionLog) -> None:
+    """
+    After a remember/forget: swap the memory message (after the example turns), keep the history.
+    Called when the turn is over, so the answer of that turn still used Ollama's prompt cache;
+    the next question re-reads only memory + history (~1 s, bench_memory_cache.py).
+    """
+    from jarvis.tools import memory as memory_tool
+    conversation.set_memory(current_memory())
+    try:
+        facts = len(memory_tool.store.facts())
+    except Exception:
+        facts = None
+    log.log("event", "memory refreshed", agent="memory", facts=facts, memory_tokens=conversation.memory["tokens"])
+    print(f"{DIM}  [memory] updated: {facts} fact(s){RESET}", flush=True)
+
+
 def handle_command(user_text: str, brain, conversation: Conversation, tools: ToolRegistry,
                    log: SessionLog) -> bool:
     """Run a /command typed at the prompt. Returns False when sir wants to quit."""
@@ -147,6 +201,8 @@ def handle_command(user_text: str, brain, conversation: Conversation, tools: Too
         print("  Conversation cleared.")
     elif command == "/stats":
         print_stats(brain, conversation, tools)
+    elif command == "/memory":
+        print_memory()
     else:
         print(f"  Unknown command: {user_text}. Type /help.")
     return True
@@ -160,6 +216,25 @@ def _silence(speaker) -> None:
 
 def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, log: SessionLog,
            speaker=None, heard_at: float | None = None, confirm=None) -> dict | None:
+    """
+    Run one turn (tool rounds + streamed final answer), store it and log it.
+    If the memory changed during the turn (even a failed or interrupted one), the memory message
+    is swapped afterwards. Same arguments and return value as _answer_turn below.
+    """
+    changes_before = memory_changes()
+    try:
+        return _answer_turn(brain, conversation, tools, name, log, speaker, heard_at, confirm)
+    finally:
+        if memory_changes() != changes_before:
+            try:
+                refresh_memory(conversation, log)
+            except Exception as error:   # never crash Jarvis over this: the old prompt simply stays
+                print(f"  Memory refresh failed: {error}")
+                log.log("event", f"memory refresh failed: {error}")
+
+
+def _answer_turn(brain, conversation: Conversation, tools: ToolRegistry, name: str, log: SessionLog,
+                 speaker=None, heard_at: float | None = None, confirm=None) -> dict | None:
     """
     Run one turn (tool rounds + streamed final answer), store it and log it.
 
@@ -257,13 +332,14 @@ def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, lo
 
 
 def create_conversation(config: dict) -> Conversation:
-    """A fresh conversation with the personality and the example turns (same for text and voice)."""
+    """A fresh conversation with the personality, the example turns and sir's memory (same for text and voice)."""
     brain_cfg = config["brain"]
     return Conversation(
         load_system_prompt(config),
         context_length=brain_cfg.get("context_length", 4096),
         max_tokens=brain_cfg.get("max_tokens", 512),
         examples=example_turns(),
+        memory=current_memory(),
     )
 
 

@@ -22,6 +22,7 @@ from jarvis.core.agent import run_turn
 from jarvis.core.config import load_config
 from jarvis.core.conversation import Conversation
 from jarvis.core.personality import example_turns, load_system_prompt
+from jarvis.memory.store import memory_block
 from jarvis.core.text_cleaner import clean_for_speech
 from test_tools import build_fake_registry   # same fake tools as the tool test: nothing happens on the Mac
 
@@ -66,7 +67,8 @@ def never(tool, args) -> bool:
 
 def new_conversation(system_prompt: str, context_length: int, max_tokens: int) -> Conversation:
     """A conversation exactly like the chat loop builds it: system prompt + pinned example turns."""
-    return Conversation(system_prompt, context_length, max_tokens, examples=example_turns())
+    return Conversation(system_prompt, context_length, max_tokens, examples=example_turns(),
+                        memory=memory_block([]))   # empty memory (Phase 5): reproducible
 
 
 def ask(brain, conversation: Conversation, tools, text: str) -> dict:

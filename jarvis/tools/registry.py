@@ -50,6 +50,7 @@ class Tool:
     func: Callable[..., ToolResult]
     optional: tuple = ()                # parameter names that are not required
     timeout_s: float = 10.0             # max seconds we wait for the tool
+    agent: str = "jarvis"               # who does the work, for the session log (and the village, Phase 6)
 
     def schema(self) -> dict:
         """The tool definition in the format Ollama (and OpenAI-style APIs) expect."""
@@ -117,8 +118,12 @@ class ToolRegistry:
 
     # ------------------------------------------------------------ registering
     def tool(self, description: str, parameters: dict | None = None, risk: str = "safe",
-             optional: tuple = (), timeout_s: float = 10.0, name: str | None = None):
-        """Decorator: register the function below it as a tool. The function is returned unchanged."""
+             optional: tuple = (), timeout_s: float = 10.0, name: str | None = None,
+             agent: str = "jarvis"):
+        """
+        Decorator: register the function below it as a tool. The function is returned unchanged.
+        agent: who does the work in the session log, e.g. "memory" (Phase 5); default "jarvis".
+        """
         parameters = parameters or {}
         if risk not in RISK_LEVELS:
             raise ValueError(f"Unknown risk level '{risk}', use one of {RISK_LEVELS}")
@@ -141,7 +146,7 @@ class ToolRegistry:
                 if signature[pname].default is inspect.Parameter.empty:
                     raise ValueError(f"Tool '{tool_name}': optional parameter '{pname}' needs a default")
             self._tools[tool_name] = Tool(tool_name, description, parameters, risk,
-                                          func, tuple(optional), timeout_s)
+                                          func, tuple(optional), timeout_s, agent)
             return func
 
         return register

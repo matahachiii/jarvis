@@ -32,6 +32,7 @@ from jarvis.core.agent import run_turn
 from jarvis.core.config import load_config
 from jarvis.core.conversation import Conversation
 from jarvis.core.personality import example_turns, load_system_prompt
+from jarvis.memory.store import memory_block
 from jarvis.tools.basic import calculator
 from jarvis.tools.registry import Tool, ToolRegistry, ToolResult
 from jarvis.tools.registry import registry as real_registry
@@ -216,7 +217,8 @@ CASES = [
 # ============================================================ 3. Running one case
 def new_conversation(system_prompt: str, brain_cfg: dict, history: list) -> Conversation:
     conv = Conversation(system_prompt, context_length=brain_cfg.get("context_length", 4096),
-                        max_tokens=brain_cfg.get("max_tokens", 512), examples=example_turns())
+                        max_tokens=brain_cfg.get("max_tokens", 512), examples=example_turns(),
+                        memory=memory_block([]))   # empty memory (Phase 5): reproducible
     for step in history:
         if step[0] == "user":
             conv.add_user(step[1])

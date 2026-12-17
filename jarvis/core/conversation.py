@@ -1,6 +1,12 @@
 """
 Conversation memory for one session: the system prompt, fixed example exchanges,
-and the message history.
+sir's long-term memory (Phase 5) and the message history:
+
+    system prompt -> example turns -> memory (a second system message) -> history
+
+The long-term memory sits AFTER the examples on purpose: Ollama only reuses the unchanged start
+of a prompt, so a remember/forget then costs ~1 s on the next question instead of ~10 s
+(bench_memory_cache.py, Phase 5 step 1).
 
 The history is a flat list of messages, grouped into TURNS. A turn starts with
 a user message and contains everything until the next user message:
@@ -9,7 +15,7 @@ a user message and contains everything until the next user message:
 
 Trimming drops whole turns (oldest first), so a tool result is never left
 without the request that caused it. The system prompt, the examples and the
-current turn are never dropped.
+current turn are never dropped, and neither is the memory.
 """
 
 import json
@@ -35,12 +41,15 @@ class Conversation:
     """Holds the system prompt, the examples and the message history (grouped in turns) of one session."""
 
     def __init__(self, system_prompt: str, context_length: int = 4096,
-                 max_tokens: int = 1024, safety_margin: int = 64, examples: list[dict] | None = None):
+                 max_tokens: int = 1024, safety_margin: int = 64, examples: list[dict] | None = None,
+                 memory: str | None = None):
         self.system = {"role": "system", "content": system_prompt,
                        "tokens": estimate_tokens(system_prompt)}
         # Fixed example exchanges (with real tool calls) that show the model how to behave.
         # They come right after the system prompt and are never trimmed or reset.
         self.examples = [{**m, "tokens": estimate_message(m)} for m in (examples or [])]
+        # Sir's long-term memory (Phase 5): one system message after the examples, swapped by set_memory()
+        self.memory = None if memory is None else self._memory_message(memory)
         self.history: list[dict] = []  # all messages after the examples, oldest first
         # Room for system prompt + examples + history + new user message;
         # max_tokens stays free for the answer, safety_margin covers estimation errors.
@@ -50,12 +59,18 @@ class Conversation:
     @property
     def messages(self) -> list[dict]:
         """The conversation in the format the brain expects (without our internal token counts)."""
+        memory = [self.memory] if self.memory else []
         return [{k: v for k, v in m.items() if k != "tokens"}
-                for m in [self.system, *self.examples, *self.history]]
+                for m in [self.system, *self.examples, *memory, *self.history]]
+
+    @staticmethod
+    def _memory_message(text: str) -> dict:
+        return {"role": "system", "content": text, "tokens": estimate_tokens(text)}
 
     def _fixed_tokens(self) -> int:
-        """System prompt + examples: the part that is always sent."""
-        return self.system["tokens"] + sum(m["tokens"] for m in self.examples)
+        """System prompt + examples + memory: the part that is always sent."""
+        return (self.system["tokens"] + sum(m["tokens"] for m in self.examples)
+                + (self.memory["tokens"] if self.memory else 0))
 
     def total_tokens(self) -> int:
         """Current size of everything that would be sent to the model."""
@@ -123,6 +138,11 @@ class Conversation:
         """Forget the conversation, keep the system prompt and the examples."""
         self.history.clear()
         self.dropped_turns = 0
+
+    def set_memory(self, text: str) -> None:
+        """Swap the long-term memory message (after a remember/forget), keep the history; trim if it grew."""
+        self.memory = self._memory_message(text)
+        self.trim()
 
     # ------------------------------------------------------------ token calibration
     def _calibrate(self, stats: dict) -> None:

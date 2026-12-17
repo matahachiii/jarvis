@@ -26,7 +26,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
-| 5 | Persistent memory + agenda/mail integration | |
+| 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) built |
 | 6 | The village: Jarvis as orchestrator of specialist agents | |
 | 7 | Polish: HUD, autostart, monitoring | |
 
@@ -43,10 +43,10 @@ jarvis/
              wake word "Hey Jarvis" (two stages: wake word model + STT check),
              end of speech (Silero VAD + patience for unfinished sentences)
   agents/    specialist agents (the village)
-  memory/    persistent memory
+  memory/    persistent memory: facts sir asked Jarvis to remember (data/memory/memory.json)
 config/      settings (config.toml) and Jarvis' personality (personality.md)
 data/        local data (not in git): Kokoro model files, openWakeWord ONNX models (reserve engine),
-             the recorded test set, the wake word recordings (data/wakeword)
+             the recorded test set, the wake word recordings (data/wakeword), sir's memory (data/memory)
 logs/        session transcripts and test results (not in git)
 ```
 
@@ -105,7 +105,8 @@ Only `y` or `yes` counts as yes; anything else (or Ctrl+D) is no.
 |---|---|
 | `/help` | show the commands |
 | `/tools` | list the tools and their risk level |
-| `/reset` | forget the conversation (the personality stays) |
+| `/reset` | forget the conversation (the personality and the memory stay) |
+| `/memory` | show what Jarvis remembers (data/memory/memory.json) and what it costs in the prompt |
 | `/stats` | timing and tokens of the last answer, current history size |
 | `/exit`, `/quit` | quit (also Ctrl+D, or Ctrl+C at the prompt) |
 
@@ -229,6 +230,7 @@ every error becomes a short `FAILED: ...` message the model reads. There is no g
 | `search_files` | safe | Files and folders by name in the home folder, newest 5 | skips Library, hidden folders, node_modules, site-packages |
 | `open_item` | safe | http(s) URLs, files and folders inside the home folder | never opens programs or scripts (.app, .sh, .py, .pkg, .dmg, executables) |
 | `weather` | safe | Open-Meteo (no key), today or tomorrow, any city | default location Buizingen |
+| `memory` | safe | remember / forget a fact, ONLY when sir explicitly asks; facts in data/memory/memory.json, sent as a system message right after the example turns (recalling needs no tool; a change costs ~1 s on the next question, not ~10 s) | max 30 facts of 150 characters; forget deletes the one best match, a tie deletes nothing |
 
 Safety rules enforced in code:
 - A "confirm" tool never runs without a yes; no confirmation callback means no. In voice mode only a
@@ -265,9 +267,9 @@ per line, written immediately, so the log survives a crash.
 |---|---|---|
 | `system` | system prompt | `brain`, `tools`; voice: `mode`, `stt`, `tts`, `startup` (seconds per start-up step) |
 | `user` | what sir typed or said | voice: `source` (voice/typed), `stt_s`, `audio_s`, `level_db` |
-| `tool` | e.g. `quit_app(app_name='Notes')` | `tool`, `arguments`, `risk`, `confirmed` (true/false/null), `success`, `message`, `duration_s` |
+| `tool` | e.g. `quit_app(app_name='Notes')` | `tool`, `agent` (who did the work, e.g. `memory`; for the village), `arguments`, `risk`, `confirmed` (true/false/null), `success`, `message`, `started` (ms), `duration_s` |
 | `assistant` | final answer (cleaned for speech) | `stats`, `raw` (only if the cleaner changed something); voice: `speech` (first_audio_s, first_sentence_s, first_tts_s, gap_s, sentences, tts_s, audio_s, stopped, **release_to_audio_s**) |
-| `event` | `answer interrupted`, `brain connection lost`, `brain error: ...`, `reset`, `tool round cap reached` (+ `rounds`), `all actions declined` (+ `tools`), `session end`; voice: `recording ignored` (+ `reason`, `audio_s`, `level_db`), `confirmation` (+ `tool`, `heard`, `decision`, `reason`), `speech interrupted`, `speech error: ...`, `microphone error: ...`, `stt error: ...` | |
+| `event` | `answer interrupted`, `brain connection lost`, `brain error: ...`, `reset`, `tool round cap reached` (+ `rounds`), `all actions declined` (+ `tools`), `memory refreshed` (+ `agent`, `facts`, `memory_tokens`), `session end`; voice: `recording ignored` (+ `reason`, `audio_s`, `level_db`), `confirmation` (+ `tool`, `heard`, `decision`, `reason`), `speech interrupted`, `speech error: ...`, `microphone error: ...`, `stt error: ...` | |
 
 `duration_s` is the time the tool itself ran: sir's thinking time is not included (0.0 if the tool
 never ran). `release_to_audio_s` = key release -> first sound (STT + brain + first spoken piece); on a
@@ -287,11 +289,11 @@ log[log$role == "tool", c("timestamp", "tool", "confirmed", "success", "duration
 Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a few seconds):
 
 ```bash
-python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather
+python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit
 python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen
 ```
 
-Expected: `Ran 139 tests ... OK` and `Ran 206 tests ... OK`.
+Expected: `Ran 181 tests ... OK` and `Ran 206 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -301,6 +303,8 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u test_voice.py \| tee -i logs/test_voice.txt` | Phase 3 done test: sir's recorded WAVs (data/testset, 22 clips) instead of the mic, through STT + the same answer() + Speaker, real brain, fake tools, 3 runs. ~5 min, you hear every answer | WER without clip 08 ≤ 6%; normal questions key release -> first audio median ≤ 1.5 s; tool questions median ≤ 3.5 s; footprint ≤ 700 MB and swap growth ≤ 250 MB; voice confirmation: clips 14-15 run quit_app, 16-18 never; by ear OK |
 | `python -u check_speaker_llm.py \| tee logs/check_speaker_llm.txt` | Phase 3 step 3.5: the Speaker with the real brain (typed questions, no STT). ~4 min | see the file |
 | `python -u test_tools.py` | Phase 2: 25 cases × 3 runs; real brain, personality and examples, fake tools (calculator real), confirm always NO. ~5 min | tool choice ≥ 90%, arguments ≥ 90%, 0 false calls on chit-chat, ≤ 1 on knowledge, grounded ≥ 90%, honest 100%, quit_app never ran, history re-checks ≥ 2/3, median first word on tool turns ≤ 3.0 s |
+| `python -u test_memory.py \| tee logs/test_memory.txt` | Phase 5 step 1: memory on a temporary file (real brain, personality and memory tool, other tools fake), each case a new session, 3 runs: remember, recall, "what's my dog's name" (never told), forget, "I'm tired", "my sister's name is Sarah" and "my mother's birthday is in June" (nothing stored); token cost of 20 facts; prompt cache after a change (info). ~4 min | cases 3/3 runs; 20 facts ≤ 200 tokens; known (not scored): a plain acknowledgement of the two statements; info: > 2 s extra after a change → look at the placement again |
+| `python -u bench_memory_cache.py \| tee logs/bench_memory_cache.txt` | Phase 5 step 1, tuning attempt 1: where the memory goes (inside the system prompt / system message after the examples / user+assistant pair after the examples), first word right after a change vs unchanged. ~2 min | extra ≤ 2.0 s; smallest wins (result: system message after the examples, +0.94 s instead of +10.14 s) |
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
 | `python -u bench_wake.py offline --verify --threshold 0.1 \| tee logs/bench_wake_offline.txt` | Phase 4 step 1: the wake word (two stages) on sir's recordings (data/wakeword: 50 clips, 60 min room + video, 15 min of Jarvis' own voice). ~2 min, no LLM | normal + noise ≥ 18/20; ≤ 1 false accept in ≥ 60 min room + video; latency stage 1 median ≤ 0.5 s, max ≤ 1.0 s; fresh normal clips ≥ 4/5 (see the file) |
@@ -417,6 +421,19 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
   A pre-trained wake word model is good on a normal voice but too eager on similar words; a second,
   slower check by the STT only on candidates removes the false accepts at almost no cost.
 
+## Results Phase 5
+
+Step 1, memory (13–17 Dec 2026; `test_memory.py`, `bench_memory_cache.py`):
+- Remember, recall in a new session, "I don't know" for something never told, forget, and nothing stored
+  without an explicit "remember": 3/3 runs each. `test_tools.py` 9/9, `test_conversation.py` 6/6 still PASS.
+- Context: 20 short facts cost 194 tokens (~9.7 per fact); the fixed prompt with an empty memory is ~2250 tokens.
+- Ollama's prompt cache: with the memory INSIDE the system prompt, the first answer after a remember/forget took
+  ~10 s (the whole prompt re-read). As a system message after the example turns: +0.3 s. Measured placements:
+  end +10.14 s, system message after the examples +0.94 s, user/assistant pair after the examples +0.93 s.
+- A statement without "remember" ("My sister's name is Sarah.") gets "I don't know" or a false "I'll remember that"
+  (nothing is stored). Attempt 2 (an extra rule sentence) and attempt 3 (an example turn) both 0/3: accepted as a
+  known limitation, back to the attempt-1 wording.
+
 ## Budgets (MacBook Air M1, 8 GB)
 
 | | |
@@ -434,6 +451,9 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
 ## Known limitations
 
 Local 4B model:
+- Memory: a statement without "remember" ("My sister's name is Sarah.") is answered with "I don't know" or a false
+  "I'll remember that, sir"; nothing is stored, the answer is just wrong. Two prompt fixes failed (Phase 5 step 1).
+  Idea for later: a bigger model, or a check after the answer ("claims to remember, but no memory tool ran").
 - Invents facts with confidence (it once said Brazil won the 2018 World Cup; it claimed it had
   opened the BBC website "earlier" when it had not). Fix later: Wikipedia tool or cloud brain.
 - Has no internet search: it cannot summarise news (e.g. a testimony "yesterday").

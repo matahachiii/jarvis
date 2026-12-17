@@ -22,7 +22,11 @@ def tool_names() -> str:
 
 
 def load_system_prompt(config: dict, now: datetime | None = None) -> str:
-    """Read the personality file and fill in {name}, {user_name} and {tools} ({date} and {time} if used)."""
+    """
+    Read the personality file and fill in {name}, {user_name} and {tools} ({date} and {time} if used).
+    Sir's memory is NOT in here: it is a separate message after the example turns (see Conversation),
+    so a remember/forget keeps Ollama's prompt cache for everything before it (Phase 5 step 1).
+    """
     jarvis_cfg = config["jarvis"]
     path = Path(PROJECT_ROOT) / jarvis_cfg.get("personality_file", "config/personality.md")
     template = path.read_text(encoding="utf-8").strip()
