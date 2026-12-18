@@ -18,7 +18,7 @@ How it works, from top to bottom:
 // --- 1. SETTINGS ------------------------------------------------------------------------------
 const SPRITES = window.SPRITES || {};        // all pictures, from sprites.js (made by build_village.py)
 const WIDTH = 1536, HEIGHT = 1274;
-const CELL = 32, ZOOM = 3;                  // one cell of a walk sheet, and how big it is drawn
+const CELL = 96, FEET = 87;                 // one cell of a walk sheet, and the row the feet stand on
 const WALK_SPEED = 210, STROLL_SPEED = 75;  // pixels per second
 const MIN_WORK_S = 2.6;                     // a tool takes 0.06-0.7 s: too short to see, so work at least this long
 const MAX_WORK_S = 8;
@@ -308,7 +308,7 @@ function drawHouse(name) {
 const spot = figure => figure.behindCounter ? { x: 190, y: 747 } : { x: figure.x, y: figure.y };
 
 function drawFigure(figure) {
-  const { x, y } = spot(figure), size = CELL * ZOOM;
+  const { x, y } = spot(figure), size = CELL;
   const frame = figure.target ? Math.floor(figure.walked / 16) % 4 : 1;
   ctx.save();
   if (figure.behindCounter) {               // the counter hides everything below this line
@@ -318,7 +318,7 @@ function drawFigure(figure) {
     ctx.beginPath(); ctx.ellipse(x, y, 22, 7, 0, 0, 7); ctx.fill();
   }
   ctx.drawImage(images[figure.name + "_walk"], frame * CELL, figure.direction * CELL, CELL, CELL,
-    Math.round(x - size / 2), Math.round(y - 29 * ZOOM), size, size);
+    Math.round(x - size / 2), Math.round(y - FEET), size, size);
   ctx.restore();
 }
 
@@ -360,7 +360,7 @@ function drawBubbles() {
     box.style.setProperty("--accent", figure.bubble.accent);
     const half = box.offsetWidth / 2 / village.clientWidth * 100 + 0.5;       // keep it inside the picture
     box.style.left = Math.min(100 - half, Math.max(half, x / WIDTH * 100)) + "%";
-    box.style.top = (y - 29 * ZOOM - 16) / HEIGHT * 100 + "%";
+    box.style.top = (y - FEET - 10) / HEIGHT * 100 + "%";
   }
 }
 

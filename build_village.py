@@ -9,8 +9,9 @@ What it does:
 1. scene.png          the square + a night sky on top + a row of dark trees on the horizon
 2. <building>.png     cropped to the visible part and scaled to its size in the village
 3. <building>_glow.png, scene_glow.png   only the bright neon pixels, so the page can let them pulse
-4. <character>_walk.png   a 4x4 walk sheet (rows: down, left, right, up), cells of 32x32.
-   No real sheet in raw/characters yet -> a simple placeholder figure is drawn instead.
+4. <character>_walk.png   a 4x4 walk sheet (rows: down, left, right, up), cells of 96x96 with the feet on row 87.
+   Real art (raw/characters/<name>_walk.png): every cell is cut out, put on the same feet line and scaled to the
+   height of that character in the village. No real sheet yet -> a simple placeholder figure is drawn instead.
 
 5. village/sprites.js  all sprites packed as text in one file. The page loads this one, because a
    browser may refuse image files from another folder when you open a page by double click.
@@ -35,7 +36,9 @@ GRASS = (0, 82, 104)
 CHROMA = (255, 0, 255)                      # background colour when ChatGPT could not do transparency
 SCALE = {"town_hall": 0.40, "library": 0.30, "market": 0.345, "post_office": 0.36}
 GLOW_HUE = {"town_hall": (165, 200), "library": (255, 290), "market": (135, 165), "post_office": (8, 45)}
-CELL = 32                                   # one cell of a walk sheet, in art pixels
+CELL = 32                                   # one cell of a placeholder sheet, in art pixels
+OUT_CELL, FEET = 96, 87                     # one cell of the finished sheet, and the row the feet stand on
+HEIGHT = {"jarvis": 84, "market": 84, "research": 84, "mail": 59}   # in the village, like the cast line-up
 
 
 # --- helpers ----------------------------------------------------------------------------------
@@ -183,19 +186,41 @@ def placeholder_cell(who, direction, frame):
     return cell
 
 
+def cut_sheet(pixels, height):
+    """A 4x4 sheet from ChatGPT -> the same sheet with OUT_CELL cells, every figure on the FEET row.
+    The scale is the same for all 16 cells (the median figure height), so the bobbing of the walk stays."""
+    size = pixels.shape[0] / 4
+    cells = [pixels[round(row * size):round((row + 1) * size), round(col * size):round((col + 1) * size)]
+             for row in range(4) for col in range(4)]
+    boxes = []
+    for cell in cells:
+        ys, xs = np.where(cell[..., 3] > 0)
+        if not len(ys):
+            raise ValueError("an empty cell: is it really a 4x4 sheet?")
+        boxes.append((ys.min(), ys.max(), xs.min(), xs.max()))
+    scale = height / np.median([bottom - top + 1 for top, bottom, _, _ in boxes])
+    sheet = Image.new("RGBA", (OUT_CELL * 4, OUT_CELL * 4))
+    for number, (cell, (top, bottom, left, right)) in enumerate(zip(cells, boxes)):
+        figure = Image.fromarray(cell[top:bottom + 1, left:right + 1])
+        figure = figure.resize((max(1, round(figure.width * scale)), max(1, round(figure.height * scale))), Image.LANCZOS)
+        middle = (left - cell.shape[1] / 2) * scale + OUT_CELL / 2           # keep its place left or right of the middle
+        x = min(max(0, round(middle)), OUT_CELL - figure.width)
+        y = max(0, FEET + 1 - figure.height)
+        sheet.alpha_composite(figure, ((number % 4) * OUT_CELL + x, (number // 4) * OUT_CELL + y))
+    return sheet
+
+
 def build_characters():
     for who in LOOK:
         raw = RAW / f"characters/{who}_walk.png"
-        if raw.exists():                                          # real art: shrink to the 128x128 grid
-            pixels = load_cutout(raw)
-            size, grid = pixels.shape[0], CELL * 4
-            middle = ((np.arange(grid) + 0.5) * size / grid).astype(int)
-            sheet = pixels[np.ix_(middle, middle)]
-        else:
+        if raw.exists():                                          # real art
+            sheet = cut_sheet(load_cutout(raw), HEIGHT[who])
+        else:                                                     # placeholder, 3x bigger without smoothing
             rows = [np.concatenate([placeholder_cell(who, d, f) for f in range(4)], axis=1)
                     for d in ("down", "left", "right", "up")]
-            sheet = np.concatenate(rows, axis=0)
-        Image.fromarray(sheet).save(OUT / f"{who}_walk.png")
+            sheet = Image.fromarray(np.concatenate(rows, axis=0))
+            sheet = sheet.resize((OUT_CELL * 4, OUT_CELL * 4), Image.NEAREST)
+        sheet.save(OUT / f"{who}_walk.png")
         print(f"{who:12s} {'real art' if raw.exists() else 'placeholder'}")
 
 
