@@ -27,7 +27,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
-| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | in progress: the page (placeholder figures) and the live link with Jarvis are built; next: real character art, market and research agents |
+| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | in progress: village page with real art (4 buildings, 4 walking characters), live link with Jarvis, market agent done; next: research agent (Wikipedia + SearXNG), work poses in the page |
 | 7 | Polish: HUD, autostart, monitoring | |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
@@ -254,6 +254,7 @@ every error becomes a short `FAILED: ...` message the model reads. There is no g
 | `weather` | safe | Open-Meteo (no key), today or tomorrow, any city | default location Buizingen |
 | `memory` | safe | remember / forget a fact, ONLY when sir explicitly asks; facts in data/memory/memory.json, sent as a system message right after the example turns (recalling needs no tool; a change costs ~1 s on the next question, not ~10 s) | max 30 facts of 150 characters; forget deletes the one best match, a tie deletes nothing |
 | `agenda` | safe | read-only: the Calendar app's events (iCloud, synced with the iPhone) for a day or up to 7 days, via EventKit; Python works out the dates (today, tomorrow, friday, next week, the weekend, 2026-12-20, 20 december), 12-hour times | never more than 400 characters ("And 8 more events; ask about one day"); cannot search; does not see the Siri suggestions calendar |
+| `market` | safe | read-only, agent "market": prices or news for sir's watchlist (data/market/watchlist.txt, git-ignored: Yahoo symbol ; spoken name ; extra news words) or one name on it. Prices: Yahoo Finance, all symbols in 2 requests (~1 s), kept 1 minute. News: RSS of CNBC, Bloomberg and Yahoo (per symbol), titles only. Python counts, sorts and rounds; says when the price is from a closed exchange | no account, no login; cannot buy or sell; names not on the watchlist are refused; Yahoo is not an official API and may refuse or change |
 
 Safety rules enforced in code:
 - A "confirm" tool never runs without a yes; no confirmation callback means no. In voice mode only a
@@ -312,11 +313,11 @@ log[log$role == "tool", c("timestamp", "tool", "confirmed", "success", "duration
 Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a few seconds):
 
 ```bash
-python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit
+python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit test_market_unit
 python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen
 ```
 
-Expected: `Ran 223 tests ... OK` and `Ran 206 tests ... OK`.
+Expected: `Ran 251 tests ... OK` and `Ran 206 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -471,13 +472,32 @@ Step 2, agenda (17 Dec 2026; `bench_calendar.py`, `test_agenda.py`, live check):
   the agenda is not the cause. Also 1/3 without agenda AND memory (`--without agenda memory`, the Phase 4
   situation), so the memory is not the cause either. Accepted as a known limitation (see below).
 
+## Results Phase 6
+
+The village (17-18 Dec 2026): art made with ChatGPT (Images) from prompts with one fixed style block and the
+approved town hall as reference image (Higgsfield was not used: GPT Image 2.6 is not in its cheap plans).
+`build_village.py` turns the originals in assets/village/raw into the small sprites and `village/sprites.js`
+(a page opened by double click may not load images from another folder). Every walk sheet is cut into 16 cells,
+put on one feet line and scaled to the character's height. Live link: `python -m jarvis.village` (Phase 6 step 2).
+
+Market agent (17-20 Dec 2026; `bench_market.py`, `test_market.py`):
+- Prices: 26 of 26 symbols right (sir compared with TradingView). One request per symbol: median 3.25-4.3 s;
+  keep-alive 1.64 s; all symbols in 2 requests ("spark"): 0.97 s -> chosen. News: 6 RSS feeds, 85 headlines in 24 h.
+- `test_market.py` run 1: FAIL 5/7: news about ONE company ("Is there any news on Apple?") 0/6, no tool call
+  ("I don't have access to real-time news"). Tuning attempt 1: the tool description names news about one company,
+  with an example -> PASS 7/7 (news 6/6, honest buy/sell/not on the list 9/9, median first word 2.45 s).
+- Regression with 12 tools (20 Dec, on the charger): test_tools 9/9 (median 1.89 s), test_agenda 7/7, test_memory 8/8,
+  test_conversation 5/6 (turn 7, known). On 18 Dec on battery everything was 2-3x slower (even small talk), so
+  speed tests are only meaningful on the charger. The trimming test's small context went from 3072 to 3328 tokens,
+  because the market tool made the fixed prompt ~164 tokens longer (2545) and the test needs ~250 tokens of room.
+
 ## Budgets (MacBook Air M1, 8 GB)
 
 | | |
 |---|---|
 | Context | 4096 tokens; max answer 512; safety margin 64 → budget 3520 |
-| Fixed prompt (personality + example turns + 9 tool definitions + short message) | 1998 tokens (~117 tokens per tool definition) |
-| Left for history | ~1520 tokens (~8-10 turns); the oldest whole turns are trimmed |
+| Fixed prompt (personality + example turns + 12 tool definitions + empty memory + short message) | 2545 tokens (Phase 2, 9 tools: 1998; the market tool alone ~164) |
+| Left for history | ~975 tokens with an empty memory, ~780 with 20 facts (~4-5 turns); the oldest whole turns are trimmed. Every new tool takes from this |
 | RAM | qwen3 in Ollama ~2.9 GB; voice Jarvis' own process (STT + TTS + Python) 363-389 MB at its peak; swap growth 0-162 MB during the done test (close Chrome/WhatsApp while working) |
 | Disk | `.venv` 320 MB; Kokoro model files 116 MB (data/models/kokoro); faster-whisper base.en 148 MB (Hugging Face cache); openWakeWord ONNX models 3.6 MB (data/models/openwakeword, reserve engine); wake word recordings ~150 MB (data/wakeword) |
 | Wake word (idle listening) | RAM +10-13 MB; CPU ~12 % of one core live (2.4 % offline); the STT check ~0.3 s per candidate (~16 per hour of TV, 0 in a quiet room) |
