@@ -35,7 +35,8 @@ from test_tools import build_fake_registry   # same fake tools as the tool test:
 MAX_WORDS = 60            # a default answer (no detail asked) stays under this
 MAX_SENTENCES = 4         # the prompt says 1-3; one sentence of slack
 MAX_FIRST_WORD_S = 1.5    # voice threshold from Phase 0, for turns WITHOUT a tool (tool turns: test_tools.py)
-TRIM_CONTEXT = 3328       # small context for the trimming test: the fixed prompt (~2545 with 12 tools) leaves ~250 tokens
+TRIM_CONTEXT = 3600       # small context for the trimming test: the fixed prompt (~2838 with 13 tools, Phase 6
+                          # research) + 512 for the answer leaves ~250 tokens (was 3328 with 12 tools and ~2545)
                           # (was 3072 when the fixed prompt was ~2244; raised in Phase 6 when the market tool added ~164)
 TRIM_TURNS = 10
 

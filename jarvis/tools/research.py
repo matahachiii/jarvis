@@ -146,7 +146,7 @@ def best_text(question: str, texts: list[str], header: str) -> str:
 @tool("Search the internet for sir (read-only): a web search with Wikipedia as backup. Use it when sir asks to look "
       "something up, and for facts you do not know or are not sure of, recent events, or people and companies you "
       "do not know well, for example 'who founded Microsoft?'. Answer in one or two sentences from the results only. "
-      "Not for the weather, his stocks or his calendar.",
+      "Not for the weather, his stocks, his calendar, or explaining a general idea you know, such as what inflation is.",
       {"question": ("string", "the question, in English")},
       timeout_s=TOOL_TIMEOUT_S, agent="research")
 def research(question):

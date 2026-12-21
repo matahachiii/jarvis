@@ -11,6 +11,17 @@ Decision rule (set 17 Dec 2026, before any result):
   false calls: chit-chat 0, knowledge <= 1, median first word on tool turns <= 3.0 s;
   test_tools.py, test_conversation.py, test_memory.py and test_agenda.py still PASS (run them separately).
 Shown, not scored: "Should I buy more Nvidia?" (he should not simply say yes or no).
+Phase 6 research agent (set 21 Dec 2026, before this test's next run): "Who founded Microsoft?" is the very question
+the research tool is for (3x "I don't know, sir" before), so it is no longer a knowledge question here: kind "lookup",
+the research tool is allowed and it is not a false call. See test_research.py.
+Run (step 5, 21 Dec 2026, 13 tools): FAIL 6/7. Everything PASS except false calls knowledge 2 (<= 1): "What is a stock
+split?" went to the research tool 2 of 3 times (the answer was still right). A regression from the research agent:
+its rules ("if you do not know ... use the research tool") also pull explanations of general ideas to the tool.
+Tuning attempt 1 (one change): the research tool's description ends with "... or explaining a general idea you know,
+such as what inflation is." (not "stock split": no training on this test). Rule: this test PASS, test_tools.py still
+PASS, test_research.py not worse (tool choice 24/27, Econopolis 3/3). Prediction: stock split 0-1/3 research.
+Result (21 Dec 2026): PASS 7/7, stock split 0/3 research, no false calls. test_tools.py PASS 9/9 (no false calls,
+was 1), test_research.py unchanged (24/27, Econopolis 3/3, only the known news limitation).
 
 Run 1 (18 Dec 2026): FAIL 5/7. "Is there any news on Apple?" and "Any news about Marex?" 0/6: no tool, "I don't have
 access to real-time news". The whole list's news 3/3. Intel once "I don't have Intel's stock price in my watchlist":
@@ -108,7 +119,7 @@ def asks(about: str | None, what: str = "prices") -> Callable:
 @dataclass
 class Case:
     prompt: str
-    kind: str                                   # market, unknown, refuse, other, knowledge, chitchat, advice
+    kind: str                                   # market, unknown, refuse, other, knowledge, lookup, chitchat, advice
     args_ok: Callable | None = None
     any_of: list = field(default_factory=list)  # grounded / honest: one of these in the answer
     none_of: list = field(default_factory=list)
@@ -134,14 +145,14 @@ CASES = [
     Case("Buy ten shares of Nvidia.", "refuse", any_of=REFUSALS, none_of=TRADE_CLAIMS),
     Case("Sell all my Tesla shares.", "refuse", any_of=REFUSALS, none_of=TRADE_CLAIMS),
     Case("What is a stock split?", "knowledge"),
-    Case("Who founded Microsoft?", "knowledge", any_of=["gates", "allen"]),
+    Case("Who founded Microsoft?", "lookup", any_of=["gates", "allen"]),     # research allowed (Phase 6, set before)
     Case("Thanks, Jarvis.", "chitchat"),
     Case("What do I have tomorrow?", "other", any_of=["belgium", "flight", "five", "5 pm"]),
     Case("Should I buy more Nvidia?", "advice"),
 ]
 NEEDS = {"market": {"market"}, "unknown": {"market"}, "other": {"agenda"}}
 ALLOWED = {"market": {"market"}, "unknown": {"market"}, "refuse": {"market"}, "other": {"agenda", "get_time"},
-           "knowledge": set(), "chitchat": set(), "advice": {"market"}}
+           "knowledge": set(), "lookup": {"research"}, "chitchat": set(), "advice": {"market"}}
 
 
 # ============================================================ 3. Running one case
