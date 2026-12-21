@@ -29,8 +29,21 @@ or search picks the wrong page ("CFA franc"). Down (--down): noticed in 0.006 s:
 -> SearXNG first, Wikipedia as fallback. The 2 SearXNG misses: the first result's long intro ate the 400
 characters. DuckDuckGo did not answer 19 of 20 times (probably blocked), likely the 3.01 s slowest.
 
+Step 3 check, --tool: the same questions, SearXNG's snippets in order ("searxng", as above) against the text the
+research tool really sends (jarvis/tools/research.py: sentences that share the most words with the question
+first, Wikipedia only as fallback).
+Rule (set 21 Dec 2026, before the run): the tool keeps its sentence order when it is right >= 18 of 20 (not
+worse than step 2) and its median <= 2.0 s. Otherwise tuning: back to the plain order. Prediction: tool 20/20
+(the two misses were the answer sitting behind a long first snippet), same speed as searxng.
+Result (21 Dec 2026, home, charger): tool 18/20, median 0.60 s: PASS -> keep the sentence order (plain order
+19/20 this run, 0.79 s). Prediction 20/20 was wrong: "capital of Australia" twice put a sentence about an MoU
+with Nusantara and an echoed question ("What is the capital of Australia?") before Canberra. The tool fixed the
+World Cup miss of the plain order. Every ~3.0 s try was SearXNG waiting for a dead engine: DuckDuckGo answered
+with a CAPTCHA every time, Wikidata timed out 13 times.
+
 ~1 min.  Usage (SearXNG running):  python -u bench_research.py 2>&1 | tee logs/bench_research.txt
 ~2 s.    Then stop SearXNG:        python -u bench_research.py --down 2>&1 | tee logs/bench_research_down.txt
+~1 min.  Step 3 (SearXNG running): python -u bench_research.py --tool 2>&1 | tee logs/bench_research_tool.txt
 """
 
 import html
@@ -64,6 +77,8 @@ MAX_MEDIAN_S, MAX_SLOWEST_S = 2.0, 5.0      # rule 2
 MAX_RAM_MB = 300        # rule 3
 MAX_DOWN_S = 0.5        # rule 4
 SOURCES = ("searxng", "wikipedia")
+TOOL_SOURCES = ("searxng", "tool")    # --tool
+MIN_TOOL_HITS = 18      # --tool rule
 
 # (question, answer): every group must be in the text, one word of a group is enough (lower case)
 QUESTIONS = [
@@ -140,7 +155,9 @@ def check(ok: bool) -> str:
     return "PASS" if ok else "FAIL"
 
 
-def main() -> None:
+def main(sources=SOURCES) -> None:
+    if "tool" in sources:
+        from jarvis.tools.research import research
     try:
         searxng_text("test")
     except (urllib.error.URLError, OSError) as error:
@@ -148,19 +165,21 @@ def main() -> None:
 
     print(f"Research bench: {len(QUESTIONS)} questions x {ROUNDS} rounds, max {MAX_RESULT_CHARS} characters")
     print(f"Wikipedia User-Agent {'with' if CONTACT else 'WITHOUT'} contact\n")
-    times = {source: [] for source in SOURCES}
-    hits = {source: 0 for source in SOURCES}
+    times = {source: [] for source in sources}
+    hits = {source: 0 for source in sources}
     misses = []
     dead_engines = {}
     for round_number in range(1, ROUNDS + 1):
         for number, (question, answer) in enumerate(QUESTIONS, 1):
-            for source in SOURCES:
+            for source in sources:
                 start = time.perf_counter()
                 try:
                     if source == "searxng":
                         text, dead = searxng_text(question)
                         for engine in dead:
                             dead_engines[engine] = dead_engines.get(engine, 0) + 1
+                    elif source == "tool":
+                        text = research(question).message
                     else:
                         text = wikipedia_text(question)
                 except Exception as error:                       # one failed try must not stop the bench
@@ -180,7 +199,7 @@ def main() -> None:
     ram = searxng_ram_mb()
     print("============================================================ result")
     verdict = {}
-    for source in SOURCES:
+    for source in sources:
         median, slowest = statistics.median(times[source]), max(times[source])
         right, fast = hits[source] >= MIN_HITS, median <= MAX_MEDIAN_S and slowest <= MAX_SLOWEST_S
         verdict[source] = right and fast
@@ -197,6 +216,11 @@ def main() -> None:
             print(f"  r{round_number} Q{number} {source}: {text}")
 
     print()
+    if "tool" in sources:
+        keep = hits["tool"] >= MIN_TOOL_HITS and statistics.median(times["tool"]) <= MAX_MEDIAN_S
+        print(f"Tool rule: right {hits['tool']}/{tries} (>= {MIN_TOOL_HITS}) and median <= {MAX_MEDIAN_S} s: "
+              f"{check(keep)} -> {'keep the sentence order' if keep else 'tuning: back to the plain order'}.")
+        return
     if verdict["searxng"] and verdict["wikipedia"]:
         print("Choice: SearXNG first, Wikipedia as fallback.")
     elif verdict["searxng"] or verdict["wikipedia"]:
@@ -227,4 +251,7 @@ def down() -> None:
 
 
 if __name__ == "__main__":
-    down() if "--down" in sys.argv else main()
+    if "--down" in sys.argv:
+        down()
+    else:
+        main(TOOL_SOURCES if "--tool" in sys.argv else SOURCES)
