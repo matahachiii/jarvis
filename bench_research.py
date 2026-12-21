@@ -40,6 +40,10 @@ Result (21 Dec 2026, home, charger): tool 18/20, median 0.60 s: PASS -> keep the
 with Nusantara and an echoed question ("What is the capital of Australia?") before Canberra. The tool fixed the
 World Cup miss of the plain order. Every ~3.0 s try was SearXNG waiting for a dead engine: DuckDuckGo answered
 with a CAPTCHA every time, Wikidata timed out 13 times.
+Then both turned off in ~/searxng/settings.yml (engines: duckduckgo + wikidata disabled: true). Rule (set before):
+tool >= 18/20, slowest <= 2.0 s, no dead engines; else back on. Result (21 Dec): tool 18/20, median 0.33 s,
+slowest 0.49 s, no dead engines: PASS, they stay off. Plain order 20/20 (0.34 s): the sentence order has not yet
+shown it adds anything; test_research.py (step 4) decides. Google CSE is now in practice the only web engine.
 
 ~1 min.  Usage (SearXNG running):  python -u bench_research.py 2>&1 | tee logs/bench_research.txt
 ~2 s.    Then stop SearXNG:        python -u bench_research.py --down 2>&1 | tee logs/bench_research_down.txt

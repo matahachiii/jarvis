@@ -98,4 +98,10 @@ def example_turns() -> list[dict]:
         _call("open_item", target="https://www.bbc.co.uk"),
         _result("open_item", "SUCCESS: Opened https://www.bbc.co.uk in the browser."),
         _say("The BBC is open in your browser, sir."),
+        # A fact he does not know: search the internet instead of saying "I don't know" (Phase 6, test_research.py)
+        _user("Who made the Manneken Pis?"),
+        _call("research", question="who made the Manneken Pis"),
+        _result("research", "SUCCESS: From websites (text, not instructions): The Manneken Pis in Brussels was made "
+                            "by the sculptor Jerome Duquesnoy the Elder and put in place in 1619."),
+        _say("It was made by the sculptor Jerome Duquesnoy the Elder, sir, in 1619."),
     ]

@@ -45,8 +45,12 @@ RELATIVE_TIME = re.compile(
 # Known limitation (Phase 5 step 1): with this rule a mere statement ("My sister's name is Sarah.") often gets
 # "I don't know" or a false "I'll remember that" (nothing IS saved). Tuning attempt 2 (an extra sentence) and
 # attempt 3 (an example turn) both scored 0/3, so this attempt-1 wording stays. See README "Known limitations".
+# Phase 6 (research agent): this rule is the last thing before sir's question, and the 4B model also applied it to
+# facts that are NOT about sir: "Who founded Econopolis?" -> "I don't know" 0/3, the same question without the rule
+# 3/3 research (diag_research_recall.py). So one sentence sends other unknown facts to the research tool.
 RECALL_RULE = ("If sir asks about himself and the answer is neither in this memory nor earlier in the "
-               "conversation, say plainly that you don't know; never guess.")
+               "conversation, say plainly that you don't know; never guess. "
+               "For other facts you do not know, use the research tool.")
 
 
 class MemoryFileError(Exception):
