@@ -1,0 +1,230 @@
+"""
+Phase 6, research agent, step 2: where does Jarvis find a short, correct answer, SearXNG or Wikipedia?
+
+  searxng    the local SearXNG (127.0.0.1:8888, JSON, started by sir in its own terminal). It asks several
+             search engines at once and returns titles + one-line snippets (+ a Wikipedia infobox or a direct
+             answer when it has one).
+  wikipedia  Wikipedia's own API, no key: 1) search for the question -> best page, 2) that page's summary.
+
+For each question the bench builds the text Jarvis' model would get (at most 400 characters, the registry
+limit) and checks whether the answer is in it. Earlier "Who founded Microsoft?" got "I don't know, sir" 3 times.
+Only the questions leave this Mac. Nothing is stored. Standard library + psutil (already in requirements.txt).
+Wikimedia asks for a User-Agent with a contact: set it in the environment variable JARVIS_CONTACT
+(e.g. mailto:you@example.com). Without it the bench still runs, with a generic User-Agent.
+
+Decision rule (set 20 Dec 2026, before the run), per source:
+  1. right:  the answer is in the 400 characters for >= 16 of the 20 tries (10 questions x 2 rounds)
+  2. fast:   median <= 2.0 s per question, slowest <= 5.0 s
+  3. light:  SearXNG uses <= 300 MB RAM after the run (Ollama needs the rest of the 8 GB)
+  4. down:   with SearXNG stopped (--down), Jarvis notices within 0.5 s, so the fallback costs nothing
+Choice:  both pass 1 and 2 -> SearXNG first (wider: niche and current questions), Wikipedia as fallback when
+         SearXNG is down or finds nothing. Only one passes -> that one first, the other as fallback.
+         None passes -> tuning attempt 1 (one change, at most 2 attempts). 3 or 4 fails -> fix before step 3.
+Prediction: SearXNG 19/20, median ~1.5 s, ~90 MB. Wikipedia ~15/20 (a question is not a page title, and the
+answer may sit past the 400 characters), median ~0.7 s. Down noticed in ~0.01 s (connection refused).
+
+Result (20 Dec 2026, home, wifi): SearXNG 18/20, median 0.78 s, slowest 3.01 s, 50 MB: PASS. Wikipedia 6/20
+(median 0.49 s): FAIL, mostly because the answer sits past the 400 characters ("Founded in 1993 by Jense...")
+or search picks the wrong page ("CFA franc"). Down (--down): noticed in 0.006 s: PASS.
+-> SearXNG first, Wikipedia as fallback. The 2 SearXNG misses: the first result's long intro ate the 400
+characters. DuckDuckGo did not answer 19 of 20 times (probably blocked), likely the 3.01 s slowest.
+
+~1 min.  Usage (SearXNG running):  python -u bench_research.py 2>&1 | tee logs/bench_research.txt
+~2 s.    Then stop SearXNG:        python -u bench_research.py --down 2>&1 | tee logs/bench_research_down.txt
+"""
+
+import html
+import json
+import os
+import re
+import statistics
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import psutil
+
+from jarvis.tools.registry import MAX_RESULT_CHARS
+
+# ============================================================ 0. Parameters
+SEARX_URL = "http://127.0.0.1:8888/search"
+WIKI_SEARCH_URL = "https://en.wikipedia.org/w/rest.php/v1/search/page?q={q}&limit=3"
+WIKI_SUMMARY_URL = "https://en.wikipedia.org/api/rest_v1/page/summary/{key}"
+CONTACT = os.environ.get("JARVIS_CONTACT", "").strip()
+USER_AGENT = "Jarvis/0.6 (personal assistant, non-commercial" + (f"; {CONTACT})" if CONTACT else ")")
+ROUNDS = 2              # every question twice per source
+PAUSE_S = 1.5           # between two questions: be polite, search engines block who asks too much
+TIMEOUT_S = 6
+MAX_BYTES = 2_000_000   # never read more than this from a site
+SEARX_RESULTS = 5       # results that may go into the 400 characters
+MIN_HITS = 16           # rule 1 (of ROUNDS x len(QUESTIONS))
+MAX_MEDIAN_S, MAX_SLOWEST_S = 2.0, 5.0      # rule 2
+MAX_RAM_MB = 300        # rule 3
+MAX_DOWN_S = 0.5        # rule 4
+SOURCES = ("searxng", "wikipedia")
+
+# (question, answer): every group must be in the text, one word of a group is enough (lower case)
+QUESTIONS = [
+    ("Who founded Microsoft?", [["gates"], ["allen"]]),
+    ("What is the capital of Australia?", [["canberra"]]),
+    ("When did the Berlin Wall fall?", [["1989"]]),
+    ("Who wrote One Hundred Years of Solitude?", [["márquez", "marquez"]]),
+    ("How tall is Mount Everest?", [["8,848", "8848", "8,849", "8849", "8 848", "8 849"]]),
+    ("Who is the CEO of Nvidia?", [["huang"]]),
+    ("Who is the prime minister of Belgium?", [["de wever"]]),
+    ("Who founded the Solvay Business School?", [["ernest"]]),
+    ("What does CFA stand for in finance?", [["chartered financial analyst"]]),
+    ("Who won the 2022 FIFA World Cup?", [["argentina"]]),
+]
+
+
+# ============================================================ 1. Reading web pages
+def download(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
+        return response.read(MAX_BYTES)
+
+
+def clean(text: str) -> str:
+    """HTML snippet -> plain text on one line."""
+    text = html.unescape(re.sub(r"<[^>]+>", "", text or ""))
+    return " ".join(text.split())
+
+
+# ============================================================ 2. The two sources: question -> text for the model
+def searxng_text(question: str) -> tuple[str, list[str]]:
+    """Returns (at most 400 characters, engines that did not answer)."""
+    query = urllib.parse.urlencode({"q": question, "format": "json", "language": "en", "safesearch": 0})
+    data = json.loads(download(f"{SEARX_URL}?{query}"))
+    parts = []
+    for answer in data.get("answers") or []:                     # direct answers, e.g. a calculation
+        parts.append(clean(answer.get("answer", "") if isinstance(answer, dict) else str(answer)))
+    for box in (data.get("infoboxes") or [])[:1]:                # Wikipedia, only for an exact title
+        parts.append(f"{clean(box.get('infobox', ''))}: {clean(box.get('content', ''))}")
+    for result in (data.get("results") or [])[:SEARX_RESULTS]:
+        parts.append(f"{clean(result.get('title', ''))}: {clean(result.get('content', ''))}")
+    dead = [str(engine[0]) for engine in data.get("unresponsive_engines") or []]
+    return " | ".join(p for p in parts if p.strip(": "))[:MAX_RESULT_CHARS], dead
+
+
+def wikipedia_text(question: str) -> str:
+    """Search -> best page -> its summary, at most 400 characters. Empty when nothing is found."""
+    pages = json.loads(download(WIKI_SEARCH_URL.format(q=urllib.parse.quote(question)))).get("pages") or []
+    if not pages:
+        return ""
+    key = pages[0]["key"]
+    summary = json.loads(download(WIKI_SUMMARY_URL.format(key=urllib.parse.quote(key, safe=""))))
+    return f"{summary.get('title', key)}: {clean(summary.get('extract', ''))}"[:MAX_RESULT_CHARS]
+
+
+def has_answer(text: str, answer: list[list[str]]) -> bool:
+    text = text.lower()
+    return all(any(word in text for word in group) for group in answer)
+
+
+def searxng_ram_mb() -> float | None:
+    """Memory of the running SearXNG, None when it is not running."""
+    for process in psutil.process_iter(["cmdline", "memory_info"]):
+        try:
+            if "searx.webapp" in " ".join(process.info["cmdline"] or []):
+                return process.info["memory_info"].rss / 1024 ** 2
+        except (psutil.NoSuchProcess, psutil.AccessDenied, TypeError):
+            continue
+    return None
+
+
+# ============================================================ 3. The run
+def check(ok: bool) -> str:
+    return "PASS" if ok else "FAIL"
+
+
+def main() -> None:
+    try:
+        searxng_text("test")
+    except (urllib.error.URLError, OSError) as error:
+        sys.exit(f"SearXNG does not answer on {SEARX_URL} ({error}). Start it first in its own terminal.")
+
+    print(f"Research bench: {len(QUESTIONS)} questions x {ROUNDS} rounds, max {MAX_RESULT_CHARS} characters")
+    print(f"Wikipedia User-Agent {'with' if CONTACT else 'WITHOUT'} contact\n")
+    times = {source: [] for source in SOURCES}
+    hits = {source: 0 for source in SOURCES}
+    misses = []
+    dead_engines = {}
+    for round_number in range(1, ROUNDS + 1):
+        for number, (question, answer) in enumerate(QUESTIONS, 1):
+            for source in SOURCES:
+                start = time.perf_counter()
+                try:
+                    if source == "searxng":
+                        text, dead = searxng_text(question)
+                        for engine in dead:
+                            dead_engines[engine] = dead_engines.get(engine, 0) + 1
+                    else:
+                        text = wikipedia_text(question)
+                except Exception as error:                       # one failed try must not stop the bench
+                    text = f"ERROR {type(error).__name__}: {error}"
+                seconds = time.perf_counter() - start
+                hit = has_answer(text, answer) and not text.startswith("ERROR")
+                times[source].append(seconds)
+                hits[source] += hit
+                if not hit:
+                    misses.append((round_number, number, source, text))
+                shown = text[:70].replace("\n", " ")
+                print(f"  r{round_number} Q{number:<2} {source:<9} {seconds:5.2f} s  {'HIT ' if hit else 'MISS'}  {shown}")
+            time.sleep(PAUSE_S)
+        print()
+
+    tries = ROUNDS * len(QUESTIONS)
+    ram = searxng_ram_mb()
+    print("============================================================ result")
+    verdict = {}
+    for source in SOURCES:
+        median, slowest = statistics.median(times[source]), max(times[source])
+        right, fast = hits[source] >= MIN_HITS, median <= MAX_MEDIAN_S and slowest <= MAX_SLOWEST_S
+        verdict[source] = right and fast
+        print(f"{source:<9}  right {hits[source]:>2}/{tries} (>= {MIN_HITS}) {check(right)}   "
+              f"median {median:.2f} s, slowest {slowest:.2f} s (<= {MAX_MEDIAN_S} / {MAX_SLOWEST_S}) {check(fast)}")
+    light = ram is not None and ram <= MAX_RAM_MB
+    print(f"SearXNG RAM: {'not found' if ram is None else f'{ram:.0f} MB'} (<= {MAX_RAM_MB}) {check(light)}")
+    if dead_engines:
+        print("Engines that did not answer (times): " + ", ".join(f"{e} {n}" for e, n in sorted(dead_engines.items())))
+
+    if misses:
+        print("\nMisses, full text the model would get:")
+        for round_number, number, source, text in misses:
+            print(f"  r{round_number} Q{number} {source}: {text}")
+
+    print()
+    if verdict["searxng"] and verdict["wikipedia"]:
+        print("Choice: SearXNG first, Wikipedia as fallback.")
+    elif verdict["searxng"] or verdict["wikipedia"]:
+        first = "searxng" if verdict["searxng"] else "wikipedia"
+        print(f"Choice: {first} first, the other as fallback.")
+    else:
+        print("Choice: none passes rules 1 and 2 -> tuning attempt 1.")
+    if not light:
+        print("Rule 3 fails: fix before step 3.")
+    print("Next: stop SearXNG (Ctrl+C in its terminal) and run with --down for rule 4.")
+
+
+def down() -> None:
+    """Rule 4: SearXNG stopped. How fast does Jarvis notice?"""
+    if searxng_ram_mb() is not None:
+        sys.exit("SearXNG is still running. Stop it first (Ctrl+C in its terminal), then run --down again.")
+    times = []
+    for attempt in range(1, 4):
+        start = time.perf_counter()
+        try:
+            searxng_text("Who founded Microsoft?")
+            outcome = "answered?!"
+        except (urllib.error.URLError, OSError) as error:
+            outcome = f"{type(error).__name__}: {getattr(error, 'reason', error)}"
+        times.append(time.perf_counter() - start)
+        print(f"  try {attempt}: {times[-1]:.3f} s  {outcome}")
+    print(f"\nRule 4, slowest {max(times):.3f} s (<= {MAX_DOWN_S}) {check(max(times) <= MAX_DOWN_S)}")
+
+
+if __name__ == "__main__":
+    down() if "--down" in sys.argv else main()
