@@ -12,6 +12,7 @@ How it works, from top to bottom:
 4. EVENTS     playEvent(event) acts out ONE line of the session log. The demo buttons send made-up
               lines; in live mode followJarvis() asks the server twice per second for the real ones.
 5. DRAWING    30 times per second: scene, buildings and figures from back to front, glow, bubbles
+              While an agent works it shows its work pose (<name>_work: 2x2 cells, 4 frames), if there is one.
 */
 "use strict";
 
@@ -20,6 +21,7 @@ const SPRITES = window.SPRITES || {};        // all pictures, from sprites.js (m
 const WIDTH = 1536, HEIGHT = 1274;
 const CELL = 96, FEET = 87;                 // one cell of a walk sheet, and the row the feet stand on
 const WALK_SPEED = 210, STROLL_SPEED = 75;  // pixels per second
+const WORK_FPS = 3;                         // frames per second of a work pose (4 frames: one loop in 1.3 s)
 const MIN_WORK_S = 2.6;                     // a tool takes 0.06-0.7 s: too short to see, so work at least this long
 const MAX_WORK_S = 8;
 const CALM = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -101,6 +103,7 @@ class Figure {
     this.walked = 0;
     this.behindCounter = false;             // only for the market agent
     this.task = 0;                          // goes up when a new job starts: an old stroll then stops
+    this.working = false;                   // true while it does a job: then the work pose is drawn
     this.bubble = null; this.bubbleUntil = 0;
   }
 
@@ -131,6 +134,7 @@ class Figure {
   /** Start a new job: whatever it was doing stops here. */
   interrupt() {
     this.task += 1;
+    this.working = false;
     if (this.target) { const { done } = this.target; this.target = null; done(); }
     this.behindCounter = false;
     return this.task;
@@ -227,9 +231,11 @@ async function actOut(event, jarvis) {
   }
 
   working[known.house] = true;
+  agent.working = true;
   agent.say(WORKING[event.tool] || WORKING[event.agent] || "On it...", seconds, house.accent);
   await wait(seconds);
   working[known.house] = false;
+  agent.working = false;
   const ok = event.success !== false;
   if (event.declined) agent.say("As you wish, sir.", 1.5, house.accent);
   else agent.say(ok ? "Done!" : "That did not work...", 1.5, ok ? house.accent : "#ff6b6b");
@@ -275,7 +281,10 @@ const setStatus = text => { $("status").textContent = text; };
 function loadImages() {
   const names = ["scene", "scene_glow"];
   for (const house in HOUSES) names.push(house, house + "_glow");
-  for (const figure in FIGURES) names.push(figure + "_walk");
+  for (const figure in FIGURES) {
+    names.push(figure + "_walk");
+    if (SPRITES[figure + "_work"]) names.push(figure + "_work");     // optional: no work pose -> the standing cell
+  }
   return Promise.all(names.map(name => new Promise((done, fail) => {
     const image = new Image();
     image.onload = () => { images[name] = image; done(); };
@@ -309,15 +318,18 @@ const spot = figure => figure.behindCounter ? { x: 190, y: 747 } : { x: figure.x
 
 function drawFigure(figure) {
   const { x, y } = spot(figure), size = CELL;
-  const frame = figure.target ? Math.floor(figure.walked / 16) % 4 : 1;
+  const work = figure.working && !figure.target && images[figure.name + "_work"];
+  const frame = work ? (CALM ? 0 : Math.floor(now * WORK_FPS) % 4) : figure.target ? Math.floor(figure.walked / 16) % 4 : 1;
   ctx.save();
   if (figure.behindCounter) {               // the counter hides everything below this line
     ctx.beginPath(); ctx.rect(0, 0, WIDTH, HOUSES.market.y - 73); ctx.clip();
   } else {
     ctx.fillStyle = "rgba(10,14,38,.35)";   // small shadow under the feet
-    ctx.beginPath(); ctx.ellipse(x, y, 22, 7, 0, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, y, work ? 36 : 22, 7, 0, 0, 7); ctx.fill();
   }
-  ctx.drawImage(images[figure.name + "_walk"], frame * CELL, figure.direction * CELL, CELL, CELL,
+  if (work) ctx.drawImage(work, (frame % 2) * CELL, Math.floor(frame / 2) * CELL, CELL, CELL,
+    Math.round(x - size / 2), Math.round(y - FEET), size, size);
+  else ctx.drawImage(images[figure.name + "_walk"], frame * CELL, figure.direction * CELL, CELL, CELL,
     Math.round(x - size / 2), Math.round(y - FEET), size, size);
   ctx.restore();
 }

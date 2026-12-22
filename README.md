@@ -27,7 +27,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
-| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | in progress: village page with real art (4 buildings, 4 walking characters), live link with Jarvis, market agent and research agent (local SearXNG + Wikipedia fallback) done; next: work poses in the page |
+| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | in progress: village page with real art (4 buildings, 4 walking characters), live link with Jarvis, market agent and research agent (local SearXNG + Wikipedia fallback) done, work poses in the page done; next: the Phase 6 done test |
 | 7 | Polish: HUD, autostart, monitoring | |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
@@ -221,7 +221,9 @@ Tools take 0.06-0.7 s, too short to see, so the village plays them slower (at le
 behind the real answer; when more than 3 jobs wait, the oldest are dropped.
 
 - Demo without Jarvis or server: double click `village/index.html` and press the buttons.
-- New art: put it in `assets/village/raw`, run `python build_village.py` (needs Pillow, not in requirements.txt).
+- New art: put it in `assets/village/raw`, run `python build_village.py` (needs Pillow, not in requirements.txt: `pip install Pillow`).
+- While an agent works it shows its work pose (a 2x2 sheet `raw/characters/<name>_work.png`, 3 frames per second);
+  without one it just stands still.
 
 ### Web search (SearXNG, research agent)
 
@@ -495,6 +497,11 @@ approved town hall as reference image (Higgsfield was not used: GPT Image 2.6 is
 `build_village.py` turns the originals in assets/village/raw into the small sprites and `village/sprites.js`
 (a page opened by double click may not load images from another folder). Every walk sheet is cut into 16 cells,
 put on one feet line and scaled to the character's height. Live link: `python -m jarvis.village` (Phase 6 step 2).
+
+Work poses (22 Dec 2026): the four 2x2 work sheets are cut with the same `cut_sheet` as the walk sheets (rows and
+columns cut separately, so the market sheet of 1264x1244 works too). In every work sheet the character stands on the
+same floor as its furniture, so the whole cell gets the character's height: the work pose is exactly as big as the
+walking figure, feet on the same line. Behind the market stall's counter the market agent's own desk is hidden.
 
 Market agent (17-20 Dec 2026; `bench_market.py`, `test_market.py`):
 - Prices: 26 of 26 symbols right (sir compared with TradingView). One request per symbol: median 3.25-4.3 s;

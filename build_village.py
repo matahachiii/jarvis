@@ -12,6 +12,10 @@ What it does:
 4. <character>_walk.png   a 4x4 walk sheet (rows: down, left, right, up), cells of 96x96 with the feet on row 87.
    Real art (raw/characters/<name>_walk.png): every cell is cut out, put on the same feet line and scaled to the
    height of that character in the village. No real sheet yet -> a simple placeholder figure is drawn instead.
+   <character>_work.png  a 2x2 work sheet (4 frames of the character at its desk), the same cells of 96x96: every
+   figure stands on the same floor as its furniture, so the whole cell (hair or hat to feet) gets the character's
+   height and the work pose is exactly as big as the walking figure. A sheet need not be square (market 1264x1244).
+   No work sheet -> none in the bundle; the page then shows the standing walk cell while the agent works.
 
 5. village/sprites.js  all sprites packed as text in one file. The page loads this one, because a
    browser may refuse image files from another folder when you open a page by double click.
@@ -186,27 +190,30 @@ def placeholder_cell(who, direction, frame):
     return cell
 
 
-def cut_sheet(pixels, height):
-    """A 4x4 sheet from ChatGPT -> the same sheet with OUT_CELL cells, every figure on the FEET row.
-    The scale is the same for all 16 cells (the median figure height), so the bobbing of the walk stays."""
-    size = pixels.shape[0] / 4
-    cells = [pixels[round(row * size):round((row + 1) * size), round(col * size):round((col + 1) * size)]
-             for row in range(4) for col in range(4)]
+def cut_sheet(pixels, height, rows=4, cols=4):
+    """A sheet from ChatGPT (4x4 walk or 2x2 work) -> the same sheet with OUT_CELL cells, every figure on the FEET row.
+    The scale is the same for all cells (the median figure height), so the bobbing of the walk stays.
+    Rows and columns are cut separately, so a sheet that is not exactly square works too."""
+    cell_h, cell_w = pixels.shape[0] / rows, pixels.shape[1] / cols
+    cells = [pixels[round(row * cell_h):round((row + 1) * cell_h), round(col * cell_w):round((col + 1) * cell_w)]
+             for row in range(rows) for col in range(cols)]
     boxes = []
     for cell in cells:
         ys, xs = np.where(cell[..., 3] > 0)
         if not len(ys):
-            raise ValueError("an empty cell: is it really a 4x4 sheet?")
+            raise ValueError(f"an empty cell: is it really a {rows}x{cols} sheet?")
         boxes.append((ys.min(), ys.max(), xs.min(), xs.max()))
     scale = height / np.median([bottom - top + 1 for top, bottom, _, _ in boxes])
-    sheet = Image.new("RGBA", (OUT_CELL * 4, OUT_CELL * 4))
+    sheet = Image.new("RGBA", (OUT_CELL * cols, OUT_CELL * rows))
     for number, (cell, (top, bottom, left, right)) in enumerate(zip(cells, boxes)):
         figure = Image.fromarray(cell[top:bottom + 1, left:right + 1])
         figure = figure.resize((max(1, round(figure.width * scale)), max(1, round(figure.height * scale))), Image.LANCZOS)
+        if figure.width > OUT_CELL or figure.height > OUT_CELL:                # wider than a cell: shrink to fit
+            figure.thumbnail((OUT_CELL, OUT_CELL), Image.LANCZOS)
         middle = (left - cell.shape[1] / 2) * scale + OUT_CELL / 2           # keep its place left or right of the middle
         x = min(max(0, round(middle)), OUT_CELL - figure.width)
         y = max(0, FEET + 1 - figure.height)
-        sheet.alpha_composite(figure, ((number % 4) * OUT_CELL + x, (number // 4) * OUT_CELL + y))
+        sheet.alpha_composite(figure, ((number % cols) * OUT_CELL + x, (number // cols) * OUT_CELL + y))
     return sheet
 
 
@@ -221,7 +228,10 @@ def build_characters():
             sheet = Image.fromarray(np.concatenate(rows, axis=0))
             sheet = sheet.resize((OUT_CELL * 4, OUT_CELL * 4), Image.NEAREST)
         sheet.save(OUT / f"{who}_walk.png")
-        print(f"{who:12s} {'real art' if raw.exists() else 'placeholder'}")
+        work = RAW / f"characters/{who}_work.png"
+        if work.exists():                                         # 2x2 work sheet: the agent at its desk
+            cut_sheet(load_cutout(work), HEIGHT[who], rows=2, cols=2).save(OUT / f"{who}_work.png")
+        print(f"{who:12s} {'real art' if raw.exists() else 'placeholder'}{', work pose' if work.exists() else ''}")
 
 
 # --- 5. one file for the page -----------------------------------------------------------------
