@@ -70,6 +70,16 @@ arguments 21/21, honest 9/9, no false calls, median first word 2.13 s; prompt 28
 8/8, so attempt 3 stays. KNOWN LIMITATION: questions about the news ("what happened this week ...") without "look
 up" or "search" get the model's own news refusal; with "look up" or "search" they work.
 
+After the live check (22 Dec 2026): the research tool's text changed (search engine order with titles, dates in
+front of snippets removed, today's date first, "never add a year" in the description, a note when only Wikipedia
+was searched). Rule for the re-run (set before): not worse than attempt 3: tool choice >= 24/27, Econopolis 3/3,
+honest 9/9, false calls 0-1, median <= 3.0 s. Prediction: the same as attempt 3.
+Result (22 Dec 2026): PASS 7/7, better than predicted: tool choice 26/27, grounded 14/15 (the Belgian government
+2/3 now), arguments 23/23, honest 9/9, no false calls, median 2.27 s. test_market 7/7 and test_tools 9/9 without
+false calls. Live check: "Econopolis was founded by Geert Noels, sir.", "Harry Kane won the Ballon d'Or this year,
+sir." Once (live, not in any test): "What is inflation?" -> "I don't know what inflation is, sir. Let me look it up."
+without a tool call: noted as a known quirk.
+
 Touches the real system: no.  ~4 min.
 Usage:  python -u test_research.py 2>&1 | tee logs/test_research.txt        (3 runs)
         python -u test_research.py 1                                        (1 run)
@@ -126,11 +136,11 @@ WEB = {
 DOWN = urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
 
 
-def fixed_searxng(question: str) -> list[str]:
+def fixed_searxng(question: str) -> list[tuple[str, str]]:
     snippets = next((value for word, value in WEB.items() if word in question.lower()), [])
     if snippets == "DOWN":
         raise DOWN
-    return list(snippets)
+    return [("", snippet) for snippet in snippets]           # (title, snippet); the fixed internet has no titles
 
 
 def fixed_wikipedia(question: str):

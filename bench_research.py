@@ -44,6 +44,15 @@ Then both turned off in ~/searxng/settings.yml (engines: duckduckgo + wikidata d
 tool >= 18/20, slowest <= 2.0 s, no dead engines; else back on. Result (21 Dec): tool 18/20, median 0.33 s,
 slowest 0.49 s, no dead engines: PASS, they stay off. Plain order 20/20 (0.34 s): the sentence order has not yet
 shown it adds anything; test_research.py (step 4) decides. Google CSE is now in practice the only web engine.
+Live check (22 Dec 2026) with the village: the sentence order lost the titles, and the founder of Econopolis was only in
+the titles ("Capitalism XXL: A Conversation with Geert Noels"): Jarvis said "Jan Noels" (from "Jan 2, 2024 ..."). So
+the tool goes back to the search engine's order WITH titles (dates in front of snippets removed, today's date first;
+only the Wikipedia fallback keeps the sentence order). Rule for --tool (set before): tool >= 19/20 (as good as the
+plain order's last two runs), median <= 2.0 s. Prediction: 20/20 (the tool is now the plain order + the date).
+Result (22 Dec 2026): tool 18/20, median 0.41 s; below the 19 of the rule (the script still prints its old 18 rule).
+The plain order also 18/20 in the same run, with the same misses: the Berlin Wall snippets say 1990 (the wall taken
+down), not 1989 - what Google returns, not the format. The tool now IS the plain order + the date, so it is kept.
+Prediction 20/20 was wrong. Live check after it: "Geert Noels", and "Harry Kane ... 2026" thanks to the date.
 
 ~1 min.  Usage (SearXNG running):  python -u bench_research.py 2>&1 | tee logs/bench_research.txt
 ~2 s.    Then stop SearXNG:        python -u bench_research.py --down 2>&1 | tee logs/bench_research_down.txt
