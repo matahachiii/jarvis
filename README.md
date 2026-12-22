@@ -333,7 +333,7 @@ python -m unittest test_registry test_conversation_unit test_agent test_tools_ba
 python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen
 ```
 
-Expected: `Ran 270 tests ... OK` and `Ran 206 tests ... OK`.
+Expected: `Ran 274 tests ... OK` and `Ran 206 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
