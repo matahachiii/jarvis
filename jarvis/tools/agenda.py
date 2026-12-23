@@ -9,8 +9,9 @@ Python works out the dates ("tomorrow", "friday", "next week"), not the model: t
 not know today's date reliably. The answer is short and speakable, with 12-hour times ("5 pm"),
 and never longer than the registry's 400 characters (it says how many events were left out).
 
-Calendar access: macOS asks once ("Terminal would like full access to your calendars"); granted with
-bench_calendar.py on 17 Dec 2026. Without access the tool says how to fix it.
+Calendar access: macOS asks once per app ("Jarvis would like full access to your calendars", or "Terminal ..."), but
+only when a program requests it. Until 23 Dec 2026 only bench_calendar.py did that, so Jarvis.app never got the
+question. Now the tool requests it at the first calendar question, does not wait for the click, and says so.
 Touches the real system: reads the calendars only.
 """
 
@@ -26,6 +27,7 @@ MAX_TITLE_CHARS = 40
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september",
           "october", "november", "december"]
+NOT_ASKED = 0     # EKAuthorizationStatusNotDetermined: macOS has never asked for this app
 FULL_ACCESS = 3   # EKAuthorizationStatusFullAccess (macOS 14+; "authorized" on older macOS)
 
 
@@ -48,15 +50,25 @@ class EventKitCalendar:
 
     def __init__(self):
         self._store = None
+        self._asking = None            # the store that asked for access; kept, or the question could disappear
         self._lock = threading.Lock()
 
     def _ready(self):
         import EventKit   # noqa: F401  (pip install pyobjc-framework-EventKit==13.0; imported here: macOS only)
         status = EventKit.EKEventStore.authorizationStatusForEntityType_(EventKit.EKEntityTypeEvent)
+        if status == NOT_ASKED:
+            if self._asking is None:
+                self._asking = EventKit.EKEventStore.alloc().init()
+                if hasattr(self._asking, "requestFullAccessToEventsWithCompletion_"):        # macOS 14+
+                    self._asking.requestFullAccessToEventsWithCompletion_(lambda granted, error: None)
+                else:
+                    self._asking.requestAccessToEntityType_completion_(EventKit.EKEntityTypeEvent,
+                                                                       lambda granted, error: None)
+            raise CalendarAccessError("The calendar was not read: macOS is asking sir for access right now. "
+                                      "Sir should click Allow and then ask again.")
         if status != FULL_ACCESS:
-            raise CalendarAccessError(
-                "Jarvis has no access to the calendar. Run python -u bench_calendar.py once and click Allow, "
-                "or turn it on in System Settings, Privacy and Security, Calendars.")
+            raise CalendarAccessError("Jarvis has no access to the calendar. Sir can turn it on in System Settings, "
+                                      "Privacy and Security, Calendars.")
         if self._store is None:
             self._store = EventKit.EKEventStore.alloc().init()
         return self._store

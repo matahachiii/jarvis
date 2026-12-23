@@ -28,7 +28,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 4 | Always on: wake word "Hey Jarvis" + streaming | done (23 Dec 2026): live test at home 8/10 (rule 9/10) and battery check FAIL by the rule; sir goes on to Phase 7, see Results Phase 4 |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
 | 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | done (22 Dec 2026): village with real art and work poses, live link, market agent, research agent (local SearXNG + Wikipedia fallback); done test `test_phase6.py` PASS 6/6. Optional: the phone version of the village |
-| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; steps 2-4 (the village too, the HUD, the HUD follows the real Jarvis) done; next: Jarvis speaks up when a restart fails, a Jarvis icon to double click |
+| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; steps 2-4 (the village too, the HUD, the HUD follows the real Jarvis) done; step 5 (Jarvis.app for the Dock) done; next: step 6 (Jarvis speaks up when a restart fails), step 7 (the done test) |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
 ## Project structure
@@ -50,6 +50,7 @@ jarvis/
   hud.py     what the Jarvis interface needs to know: the live moments, are the services alive, memory, processor
   autostart.py SearXNG and the village as background services of macOS: start at login, restart after a crash
              (python -m jarvis.autostart)
+app/         Jarvis.app: main.m (the program), icon.png; built by build_app.py into ~/Applications
 village/     the village page: index.html, village.js (animation), sprites.js (all pictures, made by build_village.py);
              the Jarvis interface: hud.html, hud.js, with the village as its background
 assets/      village/raw = original art, never edited; village/sprites = the small game versions
@@ -197,6 +198,19 @@ Checkpoints for the separate parts (each speaks or records, no brain):
 | `python -m jarvis.voice.confirm` | test set clips 14-18 through the real STT and the yes/no parser |
 | `python -u -m jarvis.voice.wakeword` | listen to the mic, show wake word probabilities >= 0.1 and detections (stage 1 only, threshold 0.5) |
 
+### Jarvis.app (one click in the Dock)
+
+```bash
+python build_app.py                    # once, ~20 s -> ~/Applications/Jarvis.app
+open ~/Applications/Jarvis.app         # then: right-click its icon in the Dock > Options > Keep in Dock
+```
+
+Opening it shows the HUD on the whole screen and starts Jarvis in always-on mode. Quitting it (Command+Q, or closing the
+window) lets him say goodbye and turns the microphone off. When he crashes, the app starts him again (at most 3 times in 5
+minutes). His terminal output is in `~/Library/Logs/Jarvis/jarvis.log`. macOS asks every permission once for this app
+(microphone, Desktop folder, calendar, Automation), also when Terminal already had it, and again after a new build.
+Build again only after a change in `app/`, or when the Jarvis folder has moved.
+
 ### Always-on Jarvis ("Hey Jarvis")
 
 ```bash
@@ -288,8 +302,8 @@ microphone only goes on when sir starts him. After a change in `~/searxng/settin
 - **Automation**: the first time Jarvis quits an app or controls Spotify, macOS asks
   "Terminal (or Visual Studio Code) wants to control <App>". Click OK.
 - **Files**: macOS may ask for access to Documents/Downloads when `search_files` reads file dates. Click Allow.
-- **Calendars** (agenda tool, Phase 5): macOS asks once "Terminal would like full access to your calendars":
-  click Allow (`python -u bench_calendar.py` asks it). Jarvis only reads; it never adds, changes or deletes events.
+- **Calendars** (agenda tool, Phase 5): macOS asks once per app ("Jarvis would like full access to your calendars")
+  at the first calendar question: click Allow, then ask again. Jarvis only reads; it never adds, changes or deletes events.
 - No Accessibility or Input Monitoring permission is needed (that is why push-to-talk uses Enter:
   a terminal cannot see a key being released; real hold-to-talk would need Input Monitoring).
 
@@ -373,10 +387,10 @@ Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a 
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit test_market_unit test_research_unit test_autostart_unit
-python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit test_hud_unit
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit test_hud_unit test_app_unit
 ```
 
-Expected: `Ran 296 tests ... OK` and `Ran 271 tests ... OK`.
+Expected: `Ran 298 tests ... OK` and `Ran 277 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -675,6 +689,15 @@ as text; what fails is restarted silently and shown in the HUD, Jarvis only spea
   instead of ~0.5 at the market question); the model itself was as fast as before (~16 tokens per second).
   `measure_hud.py`: PASS by its rule (processor -1.1 points, memory -21 MB), but an open page cannot cost less than
   nothing: it ran right after Jarvis quit, with 7.1 of the 8 GB in use. To repeat in the done test of Phase 7.
+- **Step 5, Jarvis.app** (23 Dec 2026, by hand): full-screen HUD, Jarvis ready in 31 s the first time (model from disk)
+  and 6 s after that, market and calendar questions right, quitting and opening again works according to sir. The first
+  version in Swift did not compile: the Swift part of the command line tools on this Mac is broken, so it became
+  Objective-C. The calendar did not work at first: the tool never requested access (only `bench_calendar.py` did, for
+  Terminal); now it does. Not in the log: closing an app by voice from Jarvis.app (macOS asks Automation once).
+- **Songs by name: tried and dropped** (`bench_song.py`). Spotify's Web API is not an option: its developer rules forbid
+  an assistant with voice control, and giving Spotify's data to an AI model. The other idea, finding the public link with
+  SearXNG and opening it in the Spotify app, FAILED its rule (>= 12 of 15): Google answered "unusual traffic" after a few
+  searches in both attempts, also with ordinary questions 15 s apart. Play, pause, next and previous stay.
 
 ## Budgets (MacBook Air M1, 8 GB)
 
@@ -696,6 +719,8 @@ Local 4B model:
 - Memory: a statement without "remember" ("My sister's name is Sarah.") is answered with "I don't know" or a false
   "I'll remember that, sir"; nothing is stored, the answer is just wrong. Two prompt fixes failed (Phase 5 step 1).
   Idea for later: a bigger model, or a check after the answer ("claims to remember, but no memory tool ran").
+- After a tool failed once ("click Allow and ask again"), the model may repeat that failure at the next question without
+  calling the tool again (3 of 3 times on 23 Dec 2026, calendar). Quit Jarvis and open him again.
 - Agenda: the tool reads days, it cannot search ("When do I pick up my diploma?" is answered "not in my calendar"
   WITHOUT looking); "Am I free on Saturday afternoon?" named the 6 pm event and forgot the 1 pm one (3/3 runs);
   a Dutch title ("terug naar belgie") became "a meeting to return to Belgium". The Siri suggestions calendar

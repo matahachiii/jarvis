@@ -259,6 +259,28 @@ class TestEventKitCalendar(unittest.TestCase):
         self.stub_modules(status=2, events=[])
         with self.assertRaisesRegex(CalendarAccessError, "System Settings"):
             EventKitCalendar().events(datetime(2026, 12, 17), datetime(2026, 12, 18))
+        ek_store = sys.modules["EventKit"].EKEventStore
+        ek_store.alloc.return_value.init.return_value.requestFullAccessToEventsWithCompletion_.assert_not_called()
+
+    def test_never_asked_then_allowed(self):
+        store = self.stub_modules(status=0, events=[])
+        cal = EventKitCalendar()
+        for _ in range(2):                                    # a second question while the dialog is still open
+            with self.assertRaisesRegex(CalendarAccessError, "click Allow"):
+                cal.events(datetime(2026, 12, 17), datetime(2026, 12, 18))
+        store.requestFullAccessToEventsWithCompletion_.assert_called_once()
+        store.eventsMatchingPredicate_.assert_not_called()
+        ek_store = sys.modules["EventKit"].EKEventStore
+        ek_store.authorizationStatusForEntityType_.return_value = 3
+        self.assertEqual(cal.events(datetime(2026, 12, 17), datetime(2026, 12, 18)), [])
+        self.assertEqual(ek_store.alloc.call_count, 2)        # a fresh store: the old one knew no calendars
+
+    def test_never_asked_on_an_older_macos(self):
+        store = self.stub_modules(status=0, events=[])
+        del store.requestFullAccessToEventsWithCompletion_
+        with self.assertRaises(CalendarAccessError):
+            EventKitCalendar().events(datetime(2026, 12, 17), datetime(2026, 12, 18))
+        store.requestAccessToEntityType_completion_.assert_called_once()
 
     def test_events_are_converted_and_the_store_is_kept(self):
         store = self.stub_modules(status=3, events=[StubEvent(None, at(18, 17), at(18, 18)),

@@ -45,7 +45,7 @@ const ARCS = [
   { angle: 180, colour: "92,224,138" },
 ];
 const STATES = {                                // big line, small line
-  off:       ["Jarvis is off", "Start him in a terminal: python -m jarvis --listen"],
+  off:       ["Jarvis is off", "Open the Jarvis app in the Dock"],
   starting:  ["Starting up", ""],
   listening: ["Say \u201cHey Jarvis\u201d", ""],
   hearing:   ["Go ahead, sir", ""],
