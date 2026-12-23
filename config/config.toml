@@ -86,7 +86,7 @@ confirm_max_s = 6.0        # voice confirmation: listening starts after the ques
 [voice.listen]
 # Always on (python -m jarvis --listen): "Hey Jarvis" + question, no keys. Phase 4 steps 1-3.
 wake_threshold = 0.1       # stage 1 of the wake word; stage 2 = the STT must hear "jarvis" (step 1 benchmark)
-preroll_s = 1.0            # the recording starts this long before the wake word candidate
+preroll_s = 2.0            # the recording starts this long before the wake word candidate (bench_preroll.py)
 silence_s = 0.6            # end of speech after this much silence (step 2: ~1 s after the last word in practice)
 patience_silence_s = 1.6   # ... or this much when the text so far sounds unfinished ("set the volume to...")
 max_question_s = 12.0      # one question at most this long

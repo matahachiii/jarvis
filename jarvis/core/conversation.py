@@ -120,6 +120,20 @@ class Conversation:
             del self.history[:starts[1]]
             self.dropped_turns += 1
 
+    def make_room(self, tokens: int) -> int:
+        """
+        Drop the oldest whole turns until `tokens` more would fit, so the next question need not trim (idle.py).
+        Always keeps the last turn: "and tomorrow?" must still make sense. Returns the number of turns dropped.
+        """
+        before = self.dropped_turns
+        while self.total_tokens() + tokens > self.budget:
+            starts = self._turn_starts()
+            if len(starts) < 2:
+                break
+            del self.history[:starts[1]]
+            self.dropped_turns += 1
+        return self.dropped_turns - before
+
     def undo_last_user(self) -> None:
         """
         Remove the current turn if it has no final answer yet (answer failed or was

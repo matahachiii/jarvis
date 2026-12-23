@@ -330,10 +330,10 @@ Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a 
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit test_market_unit test_research_unit
-python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit
 ```
 
-Expected: `Ran 274 tests ... OK` and `Ran 209 tests ... OK`.
+Expected: `Ran 274 tests ... OK` and `Ran 218 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -353,6 +353,9 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
 | `python -u bench_wake.py offline --verify --threshold 0.1 \| tee logs/bench_wake_offline.txt` | Phase 4 step 1: the wake word (two stages) on sir's recordings (data/wakeword: 50 clips, 60 min room + video, 15 min of Jarvis' own voice). ~2 min, no LLM | normal + noise ≥ 18/20; ≤ 1 false accept in ≥ 60 min room + video; latency stage 1 median ≤ 0.5 s, max ≤ 1.0 s; fresh normal clips ≥ 4/5 (see the file) |
 | `python -u bench_words.py \| tee logs/bench_words.txt` | Phase 4 step 3: sir's own words (stocks, Econopolis, ...) on 10 recordings (data/testset_words): now vs word list vs Apple, plus the old test set. ~2 min, records what is missing | key words >= 9/10; WER at most 1 point above base; yes/no all right, nothing invented; median <= 0.6 s (word list 8/10, accepted) |
+| `python -u bench_preroll.py \| tee logs/bench_preroll.txt` | Phase 4 step 3: how far before the wake word the recording must start (1.0 / 1.5 / 2.0 s) on 30 recordings. ~1 min | see the file (2.0 s chosen, override) |
+| `python -u bench_idle.py \| tee logs/bench_idle.txt` | Phase 4 step 3: 14 questions in one conversation, without and with tidying up in between; real brain, fixed tool answers. ~4 min | from question 6: median wait >= 1.0 s shorter, both follow-up questions right |
+| `python -u measure_battery.py \| tee -i logs/battery.txt` | Phase 4 step 4: power of the whole Mac without and with `--listen`, on battery, no sudo | a full battery lasts >= 6 h with Jarvis on |
 | `python -u diag_time.py \| tee logs/diag_time.txt` | Phase 4 step 3: does he say the time the tool gave? 24 fake times, real brain. ~2 min | >= 23/24 (result: 24/24) |
 | `python -u bench_vad.py \| tee logs/bench_vad.txt` | Phase 4 step 2: end of speech on 20 "Hey Jarvis + question" clips of 10 s (data/wakeword/clips/speech_*: 10 quiet room, 10 at a pool with people and reels), reference = Whisper word timestamps. ~1 min, no LLM | never cut off 20/20; quiet: last word -> stop median ≤ 0.7 s, max ≤ 1.2 s (FAIL, accepted: ~1 s); background ≥ 8/10 within 2 s |
 | `python -u bench_wake.py live --minutes 10 --run 1 \| tee -i logs/bench_wake_live_1.txt` | Phase 4 step 1: CPU and RAM of idle listening, live mic, 10 min | RAM ≤ +100 MB; CPU ≤ 5 % (FAIL, accepted: see Results Phase 4) |
@@ -465,6 +468,12 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
   - Sir's own words as a hint (`bench_words.py`, 10 new recordings, rule 9/10): now 4/10, **word list 8/10**, Apple 5/10;
     the old test set stays at WER 4.6 %, yes/no all right, nothing invented, same speed. FAIL by the rule, **accepted by
     sir**: both misses are Dutch names. Only for questions, never for the wake word check or a yes/no.
+  - The recording now starts 2.0 s before the wake word candidate instead of 1.0 (`bench_preroll.py`: usable 25 -> 27 of
+    28, WER 11.7 -> 8.3 %; by the step-by-step rule 1.0 stayed, **overridden by sir**). Only the last 1.0 s counts for the
+    end of speech, so a word before "Hey Jarvis" cannot end the recording.
+  - Slow in a long conversation: **solved** by tidying up right after the answer (`jarvis/core/idle.py`, `--listen` only):
+    make room for ~250 tokens and let Ollama read the new prompt in the background. `bench_idle.py`: median wait from
+    question 6 on 4.87 -> 2.28 s, worst 5.58 -> 3.16 s. Price: the oldest turn is forgotten a bit sooner.
 - **The Phase 3 freeze explained** (caught with `sample` on 2026-12-07, after a 45-minute recording): a
   deadlock when CLOSING a microphone stream: Python's thread in `Pa_StopStream` -> `AudioOutputUnitStop`
   waits for a CoreAudio lock, while CoreAudio's own audio thread sits in PortAudio's `startStopCallback`

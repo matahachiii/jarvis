@@ -8,7 +8,7 @@ The flow, again and again:
   1. listen    ONE microphone stream stays open for the whole session (LiveMicrophone: closing a stream
                can deadlock in CoreAudio, see microphone.py). Every 80 ms block goes to the two-stage wake
                word (wakeword.VerifiedWakeWord: model with threshold 0.1, then the STT must hear "jarvis").
-  2. record    from 1 s before the wake word candidate (so no word is lost while the STT checked it)
+  2. record    from 2 s before the wake word candidate (so no word is lost while the STT checked it)
                until sir stops talking (endpoint.EndOfSpeech: Silero VAD, 0.6 s of silence; patience
                when the text so far sounds unfinished, or is only "Hey Jarvis"). The transcript of the
                last patience check is reused as the question when it covers the whole recording.
@@ -18,6 +18,9 @@ The flow, again and again:
   4. pause     while Jarvis speaks the mic keeps running, but everything it heard during his answer,
                plus resume_delay_s after it, is thrown away: otherwise he wakes himself (step 1:
                "...for your Jarvis project" woke him once in 15 minutes of his own voice).
+
+  5. tidy      after an answer: make room in the conversation and let Ollama read the new prompt in the
+               background, so sir does not wait for that at his next question (idle.py).
 
 Control+C: while listening = quit; while recording = cancel that recording; while Jarvis answers =
 stop the answer (silence first). Run it in Terminal.app (Microphone permission). Settings: config.toml
@@ -35,6 +38,7 @@ import numpy as np
 from jarvis.brain import create_brain
 from jarvis.core.chat_loop import DIM, RESET, answer, create_conversation, start_brain
 from jarvis.core.config import load_config
+from jarvis.core.idle import IdleTidy
 from jarvis.core.session_log import SessionLog
 from jarvis.core.voice_loop import MIC_HINT, enable_hang_dump, keep_awake, say
 from jarvis.tools.registry import registry
@@ -48,7 +52,7 @@ from jarvis.voice.wakeword import VerifiedWakeWord, WakeWordDetector
 
 DEFAULTS = {
     "wake_threshold": 0.1,      # stage 1 (step 1 benchmark)
-    "preroll_s": 1.0,           # audio kept from before the wake word candidate
+    "preroll_s": 2.0,           # audio kept from before the wake word candidate (bench_preroll.py)
     "silence_s": 0.6,           # end of speech (step 2 benchmark)
     "patience_silence_s": 1.6,  # ... when the text so far sounds unfinished
     "max_question_s": 12.0,     # one question at most this long (pre-roll included)
@@ -59,6 +63,9 @@ DEFAULTS = {
     "follow_up": "Yes, sir?",
     "keep_display_on": True,
 }
+
+VAD_PREROLL_S = 1.0     # only this last part of the pre-roll counts for the end of speech: a word sir said BEFORE
+                        # "Hey Jarvis" plus a pause must not end the recording at once
 
 # "Hey Jarvis," at the start of a transcript (also as the STT writes it: "The Jarvis", "May Jarvis", ...)
 WAKE_PHRASE = re.compile(r"^\W*(?:(?:hey|hi|hello|okay|ok|yo|the|may|a|hay)\W+)?jarvis\b[\W_]*", re.IGNORECASE)
@@ -127,8 +134,12 @@ class ListenSession:
     def record(self, preroll, max_s: float, patience: bool, wake_phrase: bool, question: bool = True) -> Heard:
         """Record (pre-roll + new blocks) until EndOfSpeech says done; transcribe. question=False: a yes/no."""
         cache = {}
+        preroll = np.asarray(preroll, dtype=np.float32).reshape(-1)
+        split = max(0, len(preroll) - int(VAD_PREROLL_S * SAMPLE_RATE))
+        lead, preroll = preroll[:split], preroll[split:]        # lead: for the STT only
 
         def is_unfinished(audio) -> bool:
+            audio = np.concatenate([lead, audio])
             text = self.stt.transcribe(audio, question=question).text
             cache["text"], cache["samples"] = text, len(audio)
             return unfinished_text(text) or (wake_phrase and strip_wake_phrase(text) == "")
@@ -137,7 +148,6 @@ class ListenSession:
                           patient_silence_s=self.settings["patience_silence_s"],
                           is_unfinished=is_unfinished if patience else None)
         parts = []
-        preroll = np.asarray(preroll, dtype=np.float32).reshape(-1)
         decision = eos.feed(preroll) if len(preroll) else eos.decision
         parts.append(preroll)
         while decision.state != "done":
@@ -147,7 +157,7 @@ class ListenSession:
             parts.append(block)
             decision = eos.feed(block)
         stopped_at = time.perf_counter()
-        audio = np.concatenate(parts)[:int(round(decision.done_at_s * SAMPLE_RATE))]
+        audio = np.concatenate([lead, np.concatenate(parts)[:int(round(decision.done_at_s * SAMPLE_RATE))]])
         delay = (round(decision.done_at_s - decision.last_speech_s, 3)
                  if decision.last_speech_s is not None else None)
         common = dict(audio_s=round(len(audio) / SAMPLE_RATE, 2), stopped_at=stopped_at, end_delay_s=delay,
@@ -210,7 +220,7 @@ class ListenConfirmation:
 
 
 def listen_loop(session: ListenSession, brain, conversation, tts, speaker_factory=Speaker, say_fn=say,
-                tools=registry, max_turns: int | None = None) -> None:
+                tools=registry, max_turns: int | None = None, tidy=None) -> None:
     """Wake word -> question -> spoken answer, until Control+C while listening (or max_turns, for tests)."""
     s, turns = session, 0
     while max_turns is None or turns < max_turns:
@@ -252,6 +262,10 @@ def listen_loop(session: ListenSession, brain, conversation, tts, speaker_factor
         speech = answer(brain, conversation, tools, s.name, s.log, speaker=speaker, heard_at=heard.stopped_at,
                         confirm=confirm)
         s.resume()                                      # never listen to his own answer
+        if tidy is not None:
+            dropped = tidy.after_turn()
+            if dropped is not None:
+                s.log.log("event", "idle tidy", dropped_turns=dropped, tokens=conversation.total_tokens())
         parts = [f"end of speech {heard.end_delay_s:.2f} s after the last speech ({heard.reason}"
                  + (f", waited {heard.waited}x" if heard.waited else "") + ")"
                  if heard.end_delay_s is not None else f"end: {heard.reason}"]
@@ -326,7 +340,7 @@ def main() -> None:
         print(f"{name} is ready in {timings['total_s']:.1f} s (brain {timings['brain_s']:.1f}, "
               f"STT {timings['stt_s']:.1f}, TTS {timings['tts_s']:.1f}, wake word {timings['wake_s']:.1f}). "
               f"Say 'Hey {name}'.  (log: logs/{log.path.name})\n")
-        listen_loop(session, brain, conversation, tts)
+        listen_loop(session, brain, conversation, tts, tidy=IdleTidy(brain, registry, conversation))
         log.log("event", "session end")
         print(f"{name}: Goodbye, sir.")
         try:
