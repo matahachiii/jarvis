@@ -26,9 +26,9 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | done (23 Dec 2026): live test at home 8/10 (rule 9/10) and battery check FAIL by the rule; sir goes on to Phase 7, see Results Phase 4 |
-| 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
+| 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) for later: the Mail app hung during its first sync |
 | 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | done (22 Dec 2026): village with real art and work poses, live link, market agent, research agent (local SearXNG + Wikipedia fallback); done test `test_phase6.py` PASS 6/6. Optional: the phone version of the village |
-| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; steps 2-4 (the village too, the HUD, the HUD follows the real Jarvis) done; step 5 (Jarvis.app for the Dock) done; step 6 (Jarvis speaks up when a restart fails) done; next: step 7 (the done test, `test_phase7.py`) |
+| 7 | Polish: HUD, autostart, monitoring | done (23 Dec 2026): helpers start by themselves, HUD with the village and a camera, Jarvis.app for the Dock, Jarvis warns when a helper stays down. Done test part 1 PASS 4/4; part 2 (by hand) not run, closed by sir: see Results Phase 7 |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
 ## Project structure
@@ -679,7 +679,6 @@ as text; what fails is restarted silently and shown in the HUD, Jarvis only spea
   PASS, a background program may read it, the second time within 0.3 s. `test_autostart.py` with the village and four
   new checks: PASS 10/10. Village back in 0.3 s after a crash, 21 MB, a line in logs/ arrives at once and without text;
   search median 0.46 s. Live: sir asked for the Nvidia price and saw Jarvis walk to the market stall.
-  Still to see: the village after a restart of the Mac (`autostart status`).
 - **Step 3, the HUD** (demo first, sir judged the look): version 1 had the ring in the middle and a small village beside
   it; sir wanted it dynamic: village as the background, camera that follows Jarvis and zooms in on the house, filmic;
   then the whole village visible while he waits. A question without an agent: the ring stays, the village only lights up.
@@ -698,6 +697,12 @@ as text; what fails is restarted silently and shown in the HUD, Jarvis only spea
 - **Step 6, Jarvis speaks up** (23 Dec 2026, by hand): silent after an ordinary crash of SearXNG, one sentence when it was
   taken away for good. In the session log: exactly one notice. The question afterwards is right according to sir, but it
   is not in the log.
+- **Step 7, done test.** Part 1 (`test_phase7.py`): PASS 4/4. Extra wait with the open HUD +0.45 s (rule <= 0.5 s; all 6
+  questions slower, 0.2-0.6 s), memory +129 MB, swap -80 MB, processor at rest -4.7 points (no gain: the Mac was busy
+  with something else in the last block; against the first block +0.6). The Mac has ~7 of its 8 GB in use, also without HUD.
+  Part 2 (seven things by hand after a restart of the Mac) was NOT run: sir had used everything several times and closed
+  the phase (23 Dec 2026). So not confirmed by a log: the village after a restart of the Mac, web search after Google's
+  block of that afternoon, and weather and closing an app from Jarvis.app.
 - **Songs by name: tried and dropped** (`bench_song.py`). Spotify's Web API is not an option: its developer rules forbid
   an assistant with voice control, and giving Spotify's data to an AI model. The other idea, finding the public link with
   SearXNG and opening it in the Spotify app, FAILED its rule (>= 12 of 15): Google answered "unusual traffic" after a few
