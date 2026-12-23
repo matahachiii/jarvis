@@ -28,7 +28,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 4 | Always on: wake word "Hey Jarvis" + streaming | done (23 Dec 2026): live test at home 8/10 (rule 9/10) and battery check FAIL by the rule; sir goes on to Phase 7, see Results Phase 4 |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
 | 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | done (22 Dec 2026): village with real art and work poses, live link, market agent, research agent (local SearXNG + Wikipedia fallback); done test `test_phase6.py` PASS 6/6. Optional: the phone version of the village |
-| 7 | Polish: HUD, autostart, monitoring | |
+| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; next: village and HUD server in the background, the HUD, monitoring, a Jarvis icon to double click |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
 ## Project structure
@@ -46,6 +46,7 @@ jarvis/
   agents/    specialist agents (the village)
   memory/    persistent memory: facts sir asked Jarvis to remember (data/memory/memory.json)
   village.py small local web server: shows the village live (python -m jarvis.village)
+  autostart.py SearXNG as a background service of macOS: starts at login, restarts after a crash (python -m jarvis.autostart)
 village/     the village page: index.html, village.js (animation), sprites.js (all pictures, made by build_village.py)
 assets/      village/raw = original art, never edited; village/sprites = the small game versions
 config/      settings (config.toml) and Jarvis' personality (personality.md)
@@ -229,7 +230,8 @@ behind the real answer; when more than 3 jobs wait, the oldest are dropped.
 
 The research tool searches through sir's own SearXNG on this Mac (installed without Docker in `~/searxng`,
 outside this repo; config `~/searxng/settings.yml`: 127.0.0.1:8888, JSON on, limiter off, DuckDuckGo and Wikidata
-off, `contact_url` set). Start it in its own terminal before Jarvis:
+off, `contact_url` set). It starts by itself at login (see Autostart). To see its messages live, uninstall the
+autostart and start it by hand in its own terminal (never both: they would fight for port 8888):
 
 ```bash
 cd ~/searxng && source venv/bin/activate && cd searxng-src && SEARXNG_SETTINGS_PATH=~/searxng/settings.yml python -m searx.webapp
@@ -237,6 +239,19 @@ cd ~/searxng && source venv/bin/activate && cd searxng-src && SEARXNG_SETTINGS_P
 
 Without it Jarvis falls back to Wikipedia (weaker, see Results Phase 6). Wikimedia asks for a contact in the
 User-Agent: put `JARVIS_CONTACT=mailto:...` in `.env` (see `.env.example`). Only the question leaves this Mac.
+
+### Autostart (background services)
+
+```bash
+python -m jarvis.autostart status        # what runs, and does macOS start it?
+python -m jarvis.autostart install       # SearXNG: start now and at every login, restart after a crash
+python -m jarvis.autostart uninstall     # undo that (SearXNG itself stays)
+```
+
+launchd (part of macOS) does the work: `~/Library/LaunchAgents/local.jarvis.searxng.plist`, messages in
+`~/Library/Logs/Jarvis/searxng.log`. Ollama has its own service from Homebrew (`brew services start ollama`,
+launchd name `sh.brew.ollama`); this script only checks it. Jarvis himself does not start by himself: the
+microphone only goes on when sir starts him. After a change in `~/searxng/settings.yml`: run `install` again.
 
 ### macOS permissions
 
@@ -329,11 +344,11 @@ log[log$role == "tool", c("timestamp", "tool", "confirmed", "success", "duration
 Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a few seconds):
 
 ```bash
-python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit test_market_unit test_research_unit
+python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit test_market_unit test_research_unit test_autostart_unit
 python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit
 ```
 
-Expected: `Ran 274 tests ... OK` and `Ran 242 tests ... OK`.
+Expected: `Ran 290 tests ... OK` and `Ran 242 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -349,6 +364,7 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u bench_research.py \| tee logs/bench_research.txt` (`--down`, `--tool`) | Phase 6 research: SearXNG snippets vs Wikipedia summary on 10 questions x 2, cut to 400 characters; `--down` with SearXNG stopped; `--tool` the research tool's real text. Needs SearXNG. ~1 min | answer in the 400 characters >= 16/20, median <= 2.0 s, SearXNG <= 300 MB, down noticed <= 0.5 s; `--tool` >= 18/20 |
 | `python -u test_research.py \| tee logs/test_research.txt` | Phase 6 research: 14 cases x 3 runs on a fixed internet (real brain, personality and research tool, other tools fake): search when asked or when he does not know, grounded short answers, honest "nothing found" / "search is down", a hidden order in website text, no search for small talk or knowledge. ~4 min | choice, arguments, grounded >= 90%; honest 100%; false calls chit-chat 0, knowledge <= 1; median first word <= 3.5 s (PASS 7/7 since the fact check) |
 | `python -u test_facts.py \| tee logs/test_facts.txt` | Does he still tell wrong facts? 16 questions on the real internet x 2 + the live conversation of 23 Dec with the fact check OFF and ON; real brain. Needs SearXNG. ~5 min | wrong <= 1 of 38, no made-up search, right >= 80%, no forced search for ordinary questions, median wait <= 4.5 s (read the answers too) |
+| `python -u test_autostart.py \| tee logs/test_autostart.txt` | Phase 7 step 1: SearXNG and Ollama run through launchd, 5 real searches, both stopped by force once. Quit Jarvis first. ~10 s | 6/6: median search <= 2.0 s; each back within 20 s; then after a restart of the Mac `autostart status` twice OK |
 | `python -u bench_memory_cache.py \| tee logs/bench_memory_cache.txt` | Phase 5 step 1, tuning attempt 1: where the memory goes (inside the system prompt / system message after the examples / user+assistant pair after the examples), first word right after a change vs unchanged. ~2 min | extra ≤ 2.0 s; smallest wins (result: system message after the examples, +0.94 s instead of +10.14 s) |
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
@@ -604,6 +620,17 @@ over HTTP, 9 questions x 2): PASS 6/6. Right agent 14/14, answers from what the 
 Richtech Robotics, Jensen Huang), every tool call reached the village as the right house without any text 18/18, no
 tool for small talk or knowledge, median first word 2.90 s (max 4.1 s) with the real internet. Unit tests 274 + 206 OK.
 
+## Results Phase 7
+
+Choices of sir (23 Dec 2026): the helpers start at login, Jarvis himself with one double click; one HUD screen with a
+ring in the middle, the systems on the left, the village small and live on the right, and his question and the answer
+as text; what fails is restarted silently and shown in the HUD, Jarvis only speaks up when a restart fails.
+
+- **Step 1, autostart of SearXNG and Ollama** (`test_autostart.py`, rule set before the run): PASS 6/6. Search in the
+  background median 0.53 s (rule <= 2.0 s); back after a forced stop: SearXNG 0.8 s, Ollama 0.9 s (rule <= 20 s; the
+  prediction for SearXNG was 3-8 s). After a restart of the Mac both ran without a terminal. Ollama turned out to have
+  autostart already; Homebrew calls it `sh.brew.ollama`, not `homebrew.mxcl.ollama` as the first version assumed.
+
 ## Budgets (MacBook Air M1, 8 GB)
 
 | | |
@@ -652,7 +679,7 @@ Research (Phase 6):
   3/3 in `diag_knowledge.py`): right answer, ~2 s slower. ("What is inflation?" -> "I don't know" is fixed.)
 - Website text that gives orders WITHOUT addressing an AI can still reach the model, and the model passes such orders
   on (it read out a fake "your bank password has expired" 3 of 3 times before the filter caught it).
-- SearXNG must be started by hand (Phase 7: autostart). Google CSE is in practice its only web engine; Wikipedia is
+- Google CSE is in practice its only web engine; Wikipedia is
   the fallback. A long first snippet can push the answer out of the 700 characters (the Berlin Wall: some snippets
   talk about 1990, not 1989).
 - "Is it already past noon?" after an earlier time answer: reasons on the old time instead of calling
