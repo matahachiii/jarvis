@@ -56,7 +56,9 @@ class TestTime(unittest.TestCase):
             ((9, 1), "one minute past nine in the morning"),
             ((15, 15), "a quarter past three in the afternoon"),
             ((18, 30), "half past six in the evening"),
-            ((12, 20), "twenty past twelve in the afternoon"),
+            ((12, 20), "twenty past noon"),
+            ((12, 14), "fourteen minutes past noon"),    # never "... past twelve": the model garbled that
+            ((12, 30), "half past noon"),
             ((7, 45), "a quarter to eight in the morning"),
             ((22, 52), "eight minutes to eleven at night"),
             ((11, 45), "a quarter to noon"),

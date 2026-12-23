@@ -133,7 +133,7 @@ def spoken_time(hour: int, minute: int) -> str:
 
     if target == 0:
         target_words = "midnight"
-    elif target == 12 and link == "to":
+    elif target == 12:       # also "past": from "fourteen minutes past twelve" the model made "twelve minutes past twelve"
         target_words = "noon"
     else:
         target_words = f"{_WORDS[target % 12 or 12]} {_part_of_day(target)}"
