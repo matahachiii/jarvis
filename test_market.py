@@ -22,6 +22,14 @@ such as what inflation is." (not "stock split": no training on this test). Rule:
 PASS, test_research.py not worse (tool choice 24/27, Econopolis 3/3). Prediction: stock split 0-1/3 research.
 Result (21 Dec 2026): PASS 7/7, stock split 0/3 research, no false calls. test_tools.py PASS 9/9 (no false calls,
 was 1), test_research.py unchanged (24/27, Econopolis 3/3, only the known news limitation).
+But the example backfired: "What is inflation?" got "I don't know, sir." (test_phase6.py 2/2, live 1x). Tuning attempt 2
+(22 Dec 2026, the last): no example, "... or explaining a general idea you already know." Rule: diag_knowledge.py
+9/9 real explanations without a tool (inflation, stock split, ETF), this test, test_tools.py and test_research.py
+still PASS. Prediction: inflation 3/3, stock split stays without a tool.
+Result (22 Dec 2026): this test PASS 7/7 (stock split 0/3 tool here), test_tools.py PASS 9/9, but diag_knowledge.py
+FAIL 6/9: inflation and ETF 3/3, stock split 3/3 to the research tool (right answer, ~2 s slower); test_research.py
+FAIL 5/7 (the news question 0/3: the known limitation varies between runs). OVERRIDE by sir (23 Dec 2026): the new
+description stays; a slower right answer beats "I don't know".
 
 Run 1 (18 Dec 2026): FAIL 5/7. "Is there any news on Apple?" and "Any news about Marex?" 0/6: no tool, "I don't have
 access to real-time news". The whole list's news 3/3. Intel once "I don't have Intel's stock price in my watchlist":

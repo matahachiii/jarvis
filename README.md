@@ -27,7 +27,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
 | 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
-| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | in progress: village page with real art (4 buildings, 4 walking characters), live link with Jarvis, market agent and research agent (local SearXNG + Wikipedia fallback) done, work poses in the page done; next: the Phase 6 done test |
+| 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | done (22 Dec 2026): village with real art and work poses, live link, market agent, research agent (local SearXNG + Wikipedia fallback); done test `test_phase6.py` PASS 6/6. Optional: the phone version of the village |
 | 7 | Polish: HUD, autostart, monitoring | |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
@@ -546,6 +546,15 @@ Research agent (20-21 Dec 2026; `bench_research.py`, `test_research.py`, `diag_r
   "explaining a general idea you know, such as what inflation is" -> test_market 7/7, test_tools 9/9 without false
   calls, test_research unchanged. The fixed prompt grew to 2838 tokens; the trimming test's small context went from
   3328 to 3600.
+- That example backfired: in `test_phase6.py` "What is inflation?" got "I don't know, sir." 2/2. Tuning attempt 2 removed
+  the example ("... or explaining a general idea you already know"): inflation and ETF explained 3/3, but "What is a
+  stock split?" now goes to the research tool 3/3 in `diag_knowledge.py` (FAIL 6/9 by its rule; the answer is right,
+  ~2 s slower). Sir overrode the rule (23 Dec): a slower right answer beats a wrong "I don't know".
+
+Phase 6 done test (22 Dec 2026, `test_phase6.py`: everything real, all 13 tools, the session log and the village server
+over HTTP, 9 questions x 2): PASS 6/6. Right agent 14/14, answers from what the tool found 8/8 (Geert Noels, Harry Kane,
+Richtech Robotics, Jensen Huang), every tool call reached the village as the right house without any text 18/18, no
+tool for small talk or knowledge, median first word 2.90 s (max 4.1 s) with the real internet. Unit tests 274 + 206 OK.
 
 ## Budgets (MacBook Air M1, 8 GB)
 
@@ -587,10 +596,10 @@ Mail (Phase 5 step 3, in progress):
 
 Research (Phase 6):
 - News without "look up" or "search" ("What happened with the Belgian government this week?") sometimes gets the
-  model's own refusal ("I don't have access to real-time news"): 0/3 before, 2/3 after the date and titles were added.
-  With "look up ..." or "search ..." it works.
-- Once seen live (in no test): "What is inflation?" -> "I don't know what inflation is, sir. Let me look it up." and no
-  search. Saying "look it up" works.
+  model's own refusal ("I don't have access to real-time news"): 0-2 of 3 per run, so `test_research.py` is PASS or
+  FAIL 5/7 depending on the run. With "look up ..." or "search ..." it works.
+- Some general-knowledge questions go to the research tool although Jarvis knows the answer ("What is a stock split?"
+  3/3 in `diag_knowledge.py`): right answer, ~2 s slower. ("What is inflation?" -> "I don't know" is fixed.)
 - Website text that gives orders WITHOUT addressing an AI can still reach the model, and the model passes such orders
   on (it read out a fake "your bank password has expired" 3 of 3 times before the filter caught it).
 - SearXNG must be started by hand (Phase 7: autostart). Google CSE is in practice its only web engine; Wikipedia is
