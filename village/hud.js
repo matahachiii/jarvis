@@ -265,6 +265,7 @@ let said = "";                                  // what he has said of this answ
 /** One moment of the real Jarvis (jarvis/core/live.py). */
 function moment(event) {
   if (event.kind === "start") said = "", show({ state: "starting", question: "", answer: "" });
+  else if (event.kind === "notice") { said = ""; show({ question: "", answer: "" }); }      // he speaks up by himself
   else if (event.kind === "ready") show({ state: "listening", confirm: false });
   else if (event.kind === "hearing" && event.confirm) show({ state: "hearing", confirm: true });      // yes or no? keep the text
   else if (event.kind === "hearing") { said = ""; show({ state: "hearing", confirm: false, question: "", answer: "" }); }

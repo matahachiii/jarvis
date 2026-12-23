@@ -12,6 +12,7 @@ sound. Every moment is one JSON line in logs/live.jsonl, only of the current ses
   question   what sir said or typed (+ text)
   tool       an agent starts to work (+ agent, tool)
   say        a piece of the answer starts to sound (+ text, seconds)
+  notice     he is going to say something by himself (jarvis/core/watch.py): the old question leaves the screen
   answer     the whole answer (+ text), when it is finished; without speech the only moment with the answer
   off        Jarvis quits (after a crash there is no such line: the HUD looks whether the pid still lives)
 

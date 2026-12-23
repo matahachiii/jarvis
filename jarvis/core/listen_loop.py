@@ -21,6 +21,7 @@ The flow, again and again:
 
   5. tidy      after an answer: make room in the conversation and let Ollama read the new prompt in the
                background, so sir does not wait for that at his next question (idle.py).
+  6. warn      a helper is down and does not restart: he says so by himself, only while listening (watch.py).
 
 Control+C: while listening = quit; while recording = cancel that recording; while Jarvis answers =
 stop the answer (silence first). Run it in Terminal.app (Microphone permission). Settings: config.toml
@@ -42,6 +43,7 @@ from jarvis.core.config import load_config
 from jarvis.core.idle import IdleTidy
 from jarvis.core.session_log import SessionLog
 from jarvis.core.voice_loop import MIC_HINT, enable_hang_dump, keep_awake, say
+from jarvis.core.watch import Watch
 from jarvis.tools.registry import registry
 from jarvis.voice.confirm import confirmation_question, parse_confirmation
 from jarvis.voice.endpoint import EndOfSpeech, SileroVAD, unfinished_text
@@ -113,11 +115,16 @@ class ListenSession:
         self.log, self.name = log, name
 
     # ------------------------------------------------------------ 1. listen
-    def wait_for_wake(self):
-        """Read the mic until the wake word is accepted. Returns (verdict, preroll audio)."""
+    def wait_for_wake(self, speak_up=None):
+        """Read the mic until the wake word is accepted. Returns (verdict, preroll audio).
+        speak_up() -> True when Jarvis just said something by himself: then forget what the mic heard of that."""
         self.wake.reset()
         offset = self.mic.time_s                    # the wake word's stream time 0 = this mic time
         while True:
+            if speak_up is not None and speak_up():
+                self.resume()
+                self.wake.reset()
+                offset = self.mic.time_s
             block = self.mic.read(0.5)
             if block is None:
                 continue
@@ -223,13 +230,28 @@ class ListenConfirmation:
 
 
 def listen_loop(session: ListenSession, brain, conversation, tts, speaker_factory=Speaker, say_fn=say,
-                tools=registry, max_turns: int | None = None, tidy=None) -> None:
+                tools=registry, max_turns: int | None = None, tidy=None, watch=None) -> None:
     """Wake word -> question -> spoken answer, until Control+C while listening (or max_turns, for tests)."""
     s, turns = session, 0
+
+    def speak_up() -> bool:
+        text = watch.next() if watch is not None else None
+        if text is None:
+            return False
+        print(f"{s.name}: {text}")
+        s.log.log("event", "notice", notice=text)
+        live.tell("notice")
+        try:
+            say_fn(tts, text)
+        except Exception as error:                      # on the screen anyway: keep listening
+            print(f"  Speech error: {error}")
+        live.tell("ready")
+        return True
+
     while max_turns is None or turns < max_turns:
         print(f"{DIM}  listening for 'Hey {s.name}'... (Control+C = quit){RESET}", flush=True)
         try:
-            verdict, preroll = s.wait_for_wake()
+            verdict, preroll = s.wait_for_wake(speak_up)
         except KeyboardInterrupt:
             print()
             return
@@ -350,7 +372,8 @@ def main() -> None:
         print(f"{name} is ready in {timings['total_s']:.1f} s (brain {timings['brain_s']:.1f}, "
               f"STT {timings['stt_s']:.1f}, TTS {timings['tts_s']:.1f}, wake word {timings['wake_s']:.1f}). "
               f"Say 'Hey {name}'.  (log: logs/{log.path.name})\n")
-        listen_loop(session, brain, conversation, tts, tidy=IdleTidy(brain, registry, conversation))
+        listen_loop(session, brain, conversation, tts, tidy=IdleTidy(brain, registry, conversation),
+                    watch=Watch().start())
         log.log("event", "session end")
         print(f"{name}: Goodbye, sir.")
         try:

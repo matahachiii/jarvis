@@ -28,7 +28,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 4 | Always on: wake word "Hey Jarvis" + streaming | done (23 Dec 2026): live test at home 8/10 (rule 9/10) and battery check FAIL by the rule; sir goes on to Phase 7, see Results Phase 4 |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
 | 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | done (22 Dec 2026): village with real art and work poses, live link, market agent, research agent (local SearXNG + Wikipedia fallback); done test `test_phase6.py` PASS 6/6. Optional: the phone version of the village |
-| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; steps 2-4 (the village too, the HUD, the HUD follows the real Jarvis) done; step 5 (Jarvis.app for the Dock) done; next: step 6 (Jarvis speaks up when a restart fails), step 7 (the done test) |
+| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; steps 2-4 (the village too, the HUD, the HUD follows the real Jarvis) done; step 5 (Jarvis.app for the Dock) done; step 6 (Jarvis speaks up when a restart fails) done; next: step 7 (the done test, `test_phase7.py`) |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
 ## Project structure
@@ -37,7 +37,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 jarvis/
   core/      chat loop (text), voice loop (push-to-talk), listen loop (always on), agent loop, conversation memory,
              personality, session log, fact check (facts.py), tidying up between questions (idle.py),
-             live channel for the HUD (live.py)
+             live channel for the HUD (live.py), warning when a helper stays down (watch.py)
   brain/     LLM interface and providers (Ollama, cloud)
   tools/     actions on the Mac (registry + one module per tool group)
   voice/     microphone, speech-to-text, text-to-speech, sentence-by-sentence speaker,
@@ -260,7 +260,7 @@ of the village (Jarvis on top, library right, post office below, market left), t
 How it knows: `jarvis/core/live.py` writes every moment to `logs/live.jsonl` (only the current session; the session log
 is too late, it gets an answer after he has spoken it) -> `jarvis/hud.py` in the village server -> `village/hud.js`.
 Jarvis never waits for the HUD and works the same without it. Services: "Restarting" when one is down, "Does not
-restart" after 30 s. `/hud?demo` = buttons with made-up moments, to try a new look.
+restart" after 30 s; then Jarvis also says it himself, once, while he waits for "Hey Jarvis" (`jarvis/core/watch.py`). `/hud?demo` = buttons with made-up moments, to try a new look.
 
 Privacy: unlike the village, the HUD shows the question and the answer (sir's choice), so also the calendar. Only a page
 of this server on this Mac gets them.
@@ -387,10 +387,10 @@ Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a 
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit test_market_unit test_research_unit test_autostart_unit
-python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit test_hud_unit test_app_unit
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit test_hud_unit test_app_unit test_watch_unit
 ```
 
-Expected: `Ran 298 tests ... OK` and `Ran 277 tests ... OK`.
+Expected: `Ran 298 tests ... OK` and `Ran 287 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -407,6 +407,7 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u test_research.py \| tee logs/test_research.txt` | Phase 6 research: 14 cases x 3 runs on a fixed internet (real brain, personality and research tool, other tools fake): search when asked or when he does not know, grounded short answers, honest "nothing found" / "search is down", a hidden order in website text, no search for small talk or knowledge. ~4 min | choice, arguments, grounded >= 90%; honest 100%; false calls chit-chat 0, knowledge <= 1; median first word <= 3.5 s (PASS 7/7 since the fact check) |
 | `python -u test_facts.py \| tee logs/test_facts.txt` | Does he still tell wrong facts? 16 questions on the real internet x 2 + the live conversation of 23 Dec with the fact check OFF and ON; real brain. Needs SearXNG. ~5 min | wrong <= 1 of 38, no made-up search, right >= 80%, no forced search for ordinary questions, median wait <= 4.5 s (read the answers too) |
 | `python -u test_autostart.py \| tee logs/test_autostart.txt` | Phase 7 steps 1-2: SearXNG, Ollama and the village run through launchd, 5 real searches, all three stopped by force once, the new village sees a made-up tool line. Quit Jarvis first. ~15 s | 10/10: median search <= 2.0 s; each back within 20 s; the line arrives within 2 s without text; village <= 50 MB; then after a restart of the Mac `autostart status` three times OK |
+| `python -u test_phase7.py \| tee logs/test_phase7.txt` | Phase 7 done test, part 1: HUD closed / open / closed, 6 questions each (real brain, tools and voice engine, silent output) + 30 s of rest. Quit Jarvis.app first. ~6 min; part 2 by hand, see the file | extra wait <= 0.5 s, processor <= +10 points, memory <= +500 MB, swap <= +500 MB |
 | `python -u measure_hud.py \| tee logs/measure_hud.txt` | Phase 7 step 4: the whole Mac 60 s without and with the open HUD, Jarvis off. Close the HUD first, do not touch the Mac. ~2.5 min | processor at most +10 points, memory at most +500 MB |
 | `python -u diag_background.py \| tee logs/diag_background.txt` | Phase 7 step 2: may a background program read this folder on the Desktop? Run it again when the village stays empty | run 1 reads everything (sir may click Allow), run 2 within 10 s without a question |
 | `python -u bench_memory_cache.py \| tee logs/bench_memory_cache.txt` | Phase 5 step 1, tuning attempt 1: where the memory goes (inside the system prompt / system message after the examples / user+assistant pair after the examples), first word right after a change vs unchanged. ~2 min | extra ≤ 2.0 s; smallest wins (result: system message after the examples, +0.94 s instead of +10.14 s) |
@@ -694,6 +695,9 @@ as text; what fails is restarted silently and shown in the HUD, Jarvis only spea
   version in Swift did not compile: the Swift part of the command line tools on this Mac is broken, so it became
   Objective-C. The calendar did not work at first: the tool never requested access (only `bench_calendar.py` did, for
   Terminal); now it does. Not in the log: closing an app by voice from Jarvis.app (macOS asks Automation once).
+- **Step 6, Jarvis speaks up** (23 Dec 2026, by hand): silent after an ordinary crash of SearXNG, one sentence when it was
+  taken away for good. In the session log: exactly one notice. The question afterwards is right according to sir, but it
+  is not in the log.
 - **Songs by name: tried and dropped** (`bench_song.py`). Spotify's Web API is not an option: its developer rules forbid
   an assistant with voice control, and giving Spotify's data to an AI model. The other idea, finding the public link with
   SearXNG and opening it in the Spotify app, FAILED its rule (>= 12 of 15): Google answered "unusual traffic" after a few
