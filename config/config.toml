@@ -53,6 +53,11 @@ api_key_env = "JARVIS_CLOUD_API_KEY"
 engine = "faster-whisper"
 model = "base.en"          # faster-whisper model size
 language = "en"
+# Sir's own words, a hint for the speech recognition (faster-whisper only; questions only, never the wake word or a
+# yes/no). bench_words.py: 4/10 -> 8/10 right. Dutch names (Buizingen, Geert Noels) still fail. Keep the list short,
+# and run bench_words.py again after a big change.
+words = ["stocks", "Econopolis", "Geert Noels", "Nvidia", "Rocket Lab", "Buizingen", "Infrabel", "Bitcoin"]
+
 [voice.tts]
 # Text-to-speech engine: "kokoro" = Kokoro v1.0 int8 (ear 5/5, +114 MB, ~0.2 s per second of speech).
 # Step 6 done test: key release -> first audio median 1.49 s (rule <= 1.5 s) -> Kokoro stays, Piper removed.

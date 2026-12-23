@@ -333,7 +333,7 @@ python -m unittest test_registry test_conversation_unit test_agent test_tools_ba
 python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen
 ```
 
-Expected: `Ran 274 tests ... OK` and `Ran 206 tests ... OK`.
+Expected: `Ran 274 tests ... OK` and `Ran 209 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -352,6 +352,8 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
 | `python -u bench_wake.py offline --verify --threshold 0.1 \| tee logs/bench_wake_offline.txt` | Phase 4 step 1: the wake word (two stages) on sir's recordings (data/wakeword: 50 clips, 60 min room + video, 15 min of Jarvis' own voice). ~2 min, no LLM | normal + noise ≥ 18/20; ≤ 1 false accept in ≥ 60 min room + video; latency stage 1 median ≤ 0.5 s, max ≤ 1.0 s; fresh normal clips ≥ 4/5 (see the file) |
+| `python -u bench_words.py \| tee logs/bench_words.txt` | Phase 4 step 3: sir's own words (stocks, Econopolis, ...) on 10 recordings (data/testset_words): now vs word list vs Apple, plus the old test set. ~2 min, records what is missing | key words >= 9/10; WER at most 1 point above base; yes/no all right, nothing invented; median <= 0.6 s (word list 8/10, accepted) |
+| `python -u diag_time.py \| tee logs/diag_time.txt` | Phase 4 step 3: does he say the time the tool gave? 24 fake times, real brain. ~2 min | >= 23/24 (result: 24/24) |
 | `python -u bench_vad.py \| tee logs/bench_vad.txt` | Phase 4 step 2: end of speech on 20 "Hey Jarvis + question" clips of 10 s (data/wakeword/clips/speech_*: 10 quiet room, 10 at a pool with people and reels), reference = Whisper word timestamps. ~1 min, no LLM | never cut off 20/20; quiet: last word -> stop median ≤ 0.7 s, max ≤ 1.2 s (FAIL, accepted: ~1 s); background ≥ 8/10 within 2 s |
 | `python -u bench_wake.py live --minutes 10 --run 1 \| tee -i logs/bench_wake_live_1.txt` | Phase 4 step 1: CPU and RAM of idle listening, live mic, 10 min | RAM ≤ +100 MB; CPU ≤ 5 % (FAIL, accepted: see Results Phase 4) |
 
@@ -454,6 +456,15 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
   sir had to say it again. **Postponed** (sir works in a bar, can't talk for a while): the step 3 live
   checkpoint (10 questions >= 9/10, 0 self wake-ups, 15 min without freeze) and step 4 (30 min of real
   use, battery/energy, the feel of the ~1 s end of speech).
+- **Step 3, live checkpoint, first run** (23 Dec 2026, at home, 10.5 of the agreed 15 min): **FAIL 8/10** (rule 9/10);
+  0 self wake-ups, Control+C fine, no freeze. Both misses were the speech recognition ("stocks" -> "stugs",
+  "Econopolis" -> "Acona Police"). Also seen: the start of the recording is sometimes lost ("A driver's ...", 3 of 16)
+  and answers get slower once the conversation is full (no tool: 1.2 -> 4.2 s, research up to 12 s).
+  - Before it, in the smoke run, he said "twelve minutes past twelve" at 12:14: `diag_time.py` 19/24, and 24/24 after
+    the tool says "past noon".
+  - Sir's own words as a hint (`bench_words.py`, 10 new recordings, rule 9/10): now 4/10, **word list 8/10**, Apple 5/10;
+    the old test set stays at WER 4.6 %, yes/no all right, nothing invented, same speed. FAIL by the rule, **accepted by
+    sir**: both misses are Dutch names. Only for questions, never for the wake word check or a yes/no.
 - **The Phase 3 freeze explained** (caught with `sample` on 2026-12-07, after a 45-minute recording): a
   deadlock when CLOSING a microphone stream: Python's thread in `Pa_StopStream` -> `AudioOutputUnitStop`
   waits for a CoreAudio lock, while CoreAudio's own audio thread sits in PortAudio's `startStopCallback`
@@ -622,7 +633,8 @@ Voice:
   step 3. If it happens: `sample <pid> 5 -file logs/hang_sample.txt` from a second window, then `kill -9 <pid>`.
 - Speech recognition misses words, more when speaking softly: "Jarvis" → "drivers", "Open Spotify" →
   "opens potify", "thesis" → "teases", "octopuses" → "octopices", "Buizingen" is never recognised.
-  Idea: faster-whisper `hotwords` (check the WER).
+  Since 23 Dec sir's own words are a hint (`words` in `config.toml` `[voice.stt]`, see Results Phase 4): "stocks" and
+  "Econopolis" are right now, Dutch names ("Buizingen", "Geert Noels") are still wrong: the model only knows English.
 - Push-to-talk needs Enter twice (start and stop); the voice confirmation stops by itself after 6 s.
   Real hold-to-talk needs Input Monitoring (later); the always-on loop with the wake word comes in Phase 4 step 3.
 - Wake word: whispering does not work (the STT hears a whispered "Jarvis" as "Travis"); talk out loud.

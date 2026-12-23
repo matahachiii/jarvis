@@ -124,12 +124,12 @@ class ListenSession:
                 return verdict, self.mic.history(max(0.0, self.mic.time_s - start))
 
     # ------------------------------------------------------------ 2. record
-    def record(self, preroll, max_s: float, patience: bool, wake_phrase: bool) -> Heard:
-        """Record (pre-roll + new blocks) until EndOfSpeech says done; transcribe."""
+    def record(self, preroll, max_s: float, patience: bool, wake_phrase: bool, question: bool = True) -> Heard:
+        """Record (pre-roll + new blocks) until EndOfSpeech says done; transcribe. question=False: a yes/no."""
         cache = {}
 
         def is_unfinished(audio) -> bool:
-            text = self.stt.transcribe(audio).text
+            text = self.stt.transcribe(audio, question=question).text
             cache["text"], cache["samples"] = text, len(audio)
             return unfinished_text(text) or (wake_phrase and strip_wake_phrase(text) == "")
 
@@ -157,7 +157,7 @@ class ListenSession:
         if cache.get("samples") == len(audio):      # the last check already transcribed exactly this
             return Heard(cache["text"].strip(), stt_s=0.0, reason=decision.reason, reused=True, **common)
         start = time.perf_counter()
-        text = self.stt.transcribe(audio).text.strip()
+        text = self.stt.transcribe(audio, question=question).text.strip()
         return Heard(text, stt_s=round(time.perf_counter() - start, 3), reason=decision.reason, **common)
 
     def fields(self, heard: Heard) -> dict:
@@ -197,7 +197,7 @@ class ListenConfirmation:
         s.resume()
         print("  listening for yes/no...", flush=True)
         heard = s.record(np.zeros(0, dtype=np.float32), max_s=s.settings["confirm_max_s"],
-                         patience=False, wake_phrase=False)
+                         patience=False, wake_phrase=False, question=False)
         if not heard.text:
             decision, reason = "unclear", heard.reason
         else:

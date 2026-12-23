@@ -147,7 +147,7 @@ def listen(mic: Microphone, stt, settings: dict, log: SessionLog):
         log.log("event", "recording ignored", reason=reason, audio_s=round(audio_s, 2), level_db=round(level_db, 1))
         return None
     try:
-        result = stt.transcribe(audio)
+        result = stt.transcribe(audio, question=True)
     except KeyboardInterrupt:
         print()
         dim("  [recording cancelled]")

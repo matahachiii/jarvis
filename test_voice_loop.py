@@ -249,8 +249,9 @@ class FakeSTT:
         self.text = text
         self.calls = 0
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, question=False):
         self.calls += 1
+        self.question = question
         return mock.Mock(text=self.text, stats={"stt_s": 0.3, "audio_s": len(audio) / RATE})
 
 
@@ -288,6 +289,7 @@ class TestListen(unittest.TestCase):
         heard, log, _ = self.listen(FakeMic(), stt)
         text, released_at, fields = heard
         self.assertEqual(text, "What time is it?")
+        self.assertTrue(stt.question)                            # with sir's word list
         self.assertEqual(fields["source"], "voice")
         self.assertEqual(set(fields), {"source", "stt_s", "audio_s", "level_db"})
         self.assertEqual(log.lines, [])

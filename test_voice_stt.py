@@ -58,6 +58,31 @@ class TestSTTInterface(unittest.TestCase):
         self.assertEqual(FakeSTT(text="   ").transcribe(np.ones(100)).text, "")
 
 
+class TestWordList(unittest.TestCase):
+    """Sir's own words are a hint for questions only."""
+
+    def engine(self, settings):
+        model = mock.Mock()
+        model.transcribe.return_value = ([mock.Mock(text=" My stocks. ")], None)
+        with mock.patch.dict("sys.modules", faster_whisper=mock.Mock(WhisperModel=mock.Mock(return_value=model))):
+            return stt_module.FasterWhisperSTT(settings), model
+
+    def test_words_only_for_a_question(self):
+        engine, model = self.engine({"words": ["stocks", "Rocket Lab"]})
+        self.assertEqual(engine.transcribe(np.ones(100), question=True).text, "My stocks.")
+        self.assertEqual(model.transcribe.call_args.kwargs["hotwords"], "stocks, Rocket Lab")
+        engine.transcribe(np.ones(100))                          # wake word check, yes/no
+        self.assertIsNone(model.transcribe.call_args.kwargs["hotwords"])
+
+    def test_no_words_in_the_config(self):
+        engine, model = self.engine({})
+        engine.transcribe(np.ones(100), question=True)
+        self.assertIsNone(model.transcribe.call_args.kwargs["hotwords"])
+
+    def test_an_engine_without_word_list_still_works(self):
+        self.assertEqual(FakeSTT().transcribe(np.ones(100), question=True).text, "Hello, sir.")
+
+
 class TestCreateSTT(unittest.TestCase):
     def test_default_engine_is_faster_whisper(self):
         with mock.patch.object(stt_module, "FasterWhisperSTT") as fake:

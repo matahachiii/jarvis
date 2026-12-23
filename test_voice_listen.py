@@ -106,9 +106,11 @@ class FakeSTT:
     def __init__(self, texts):
         self.texts = list(texts)
         self.calls = []
+        self.questions = []
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, question=False):
         self.calls.append(len(audio))
+        self.questions.append(question)
         return self.Result(self.texts.pop(0) if self.texts else "")
 
 
@@ -225,6 +227,7 @@ class TestListenLoop(unittest.TestCase):
                      [("", [call("quit_app", app_name="Notes")]), ("Notes is closed, sir.", [])])
         self.assertEqual(r["executed"], [("quit_app", "Notes")])
         self.assertEqual(r["spoken"], ["Shall I quit Notes, sir?"])
+        self.assertEqual(r["stt"].questions, [True, False])      # sir's word list: for the question, not for yes/no
         event = [line for line in r["log"].lines if line["text"] == "confirmation"][0]
         self.assertEqual((event["heard"], event["decision"]), ("Yes.", "yes"))
         self.assertEqual(r["mic"].discards, [0.3, 0.3])          # after the question AND after the answer

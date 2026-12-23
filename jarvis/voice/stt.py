@@ -33,17 +33,27 @@ class STT(ABC):
 
     def __init__(self, settings: dict):
         self.settings = settings
+        self.words = ""                         # sir's own words, for engines that can use a hint
 
     @property
     def name(self) -> str:
         """Short description of this engine, e.g. 'faster-whisper/base.en'."""
         return self.__class__.__name__
 
-    def transcribe(self, audio: np.ndarray) -> STTResult:
-        """Turn a recording (16 kHz mono) into text, with timing. Empty audio gives empty text."""
+    def transcribe(self, audio: np.ndarray, question: bool = False) -> STTResult:
+        """
+        Turn a recording (16 kHz mono) into text, with timing. Empty audio gives empty text.
+        question=True: one of sir's questions, so his own words ([voice.stt] words) are given as a hint.
+        Never for the wake word check or a yes/no: a hint there could make it hear what was not said.
+        """
         audio = np.asarray(audio, dtype=np.float32).reshape(-1)   # (n, 1) from the microphone -> (n,)
         start = time.perf_counter()
-        text = self._transcribe(audio) if len(audio) else ""
+        if not len(audio):
+            text = ""
+        elif question and self.words:
+            text = self._transcribe(audio, self.words)
+        else:
+            text = self._transcribe(audio)
         return STTResult(
             text=text.strip(),
             stats={"stt_s": time.perf_counter() - start, "audio_s": len(audio) / SAMPLE_RATE},
@@ -54,8 +64,8 @@ class STT(ABC):
         self.transcribe(np.zeros(SAMPLE_RATE // 2, dtype=np.float32))
 
     @abstractmethod
-    def _transcribe(self, audio: np.ndarray) -> str:
-        """Engine-specific: 1-D float32 audio at 16 kHz -> text."""
+    def _transcribe(self, audio: np.ndarray, words: str | None = None) -> str:
+        """Engine-specific: 1-D float32 audio at 16 kHz -> text. `words` only comes when the engine set self.words."""
 
 
 class FasterWhisperSTT(STT):
@@ -70,16 +80,17 @@ class FasterWhisperSTT(STT):
 
         self.model_name = settings.get("model", "base.en")
         self.language = settings.get("language", "en")
+        self.words = ", ".join(settings.get("words", []))     # bench_words.py: sir's words 4/10 -> 8/10 right
         self.model = WhisperModel(self.model_name, device="cpu", compute_type="int8")
 
     @property
     def name(self) -> str:
         return f"faster-whisper/{self.model_name}"
 
-    def _transcribe(self, audio: np.ndarray) -> str:
+    def _transcribe(self, audio: np.ndarray, words: str | None = None) -> str:
         segments, _info = self.model.transcribe(
             audio, language=self.language, beam_size=1,
-            condition_on_previous_text=False, without_timestamps=True,
+            condition_on_previous_text=False, without_timestamps=True, hotwords=words,
         )
         return " ".join(segment.text.strip() for segment in segments)
 
