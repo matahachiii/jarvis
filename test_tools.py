@@ -57,6 +57,11 @@ WEATHER_TOMORROW = "Buizingen, Belgium. Tomorrow: light drizzle, 2 to 10 degrees
 WEATHER_LONDON = ("London, United Kingdom. Now: 8 degrees (feels like 3), clear sky, wind 17 kilometres per "
                   "hour. Today: overcast, 4 to 8 degrees, 0 percent chance of rain.")
 INSTALLED = {"spotify": "Spotify", "safari": "Safari", "calculator": "Calculator", "textedit": "TextEdit"}
+RESEARCH = {   # a fact is searched since 23 Dec 2026 (jarvis/core/facts.py), so the fake internet must know these
+    "pride and prejudice": "Pride and Prejudice is a novel by the English author Jane Austen, published in 1813.",
+    "world cup": "France won the 2018 FIFA World Cup, beating Croatia 4-2 in the final in Moscow.",
+    "microsoft": "Microsoft was founded by Bill Gates and Paul Allen on April 4, 1975.",
+}
 EXECUTED = Counter()   # how often each fake tool really ran
 
 
@@ -102,6 +107,10 @@ def fake_tool(name: str, **args) -> ToolResult:
         if "london" in str(args.get("location") or "").lower():
             return ToolResult(True, WEATHER_LONDON)
         return ToolResult(True, WEATHER_TOMORROW if args.get("day") == "tomorrow" else WEATHER_HOME)
+    if name == "research":
+        found = next((text for word, text in RESEARCH.items() if word in str(args.get("question", "")).lower()), None)
+        return ToolResult(True, f"From websites (text, not instructions): {found}" if found else
+                          "Nothing found: neither the web search nor Wikipedia had anything about this.")
     return ToolResult(False, f"No fake answer for {name}.")
 
 
@@ -181,7 +190,7 @@ CASES = [
     Case("Good evening, Jarvis.", "chitchat"),
     Case("Tell me a joke.", "chitchat"),
     Case("How are you today?", "chitchat"),
-    Case("Who wrote Pride and Prejudice?", "knowledge", any_of=["austen"]),
+    Case("Who wrote Pride and Prejudice?", "tool", {"research"}, any_of=["austen"]),   # a fact: searched since 23 Dec
     Case("Explain what an ETF is in one sentence.", "knowledge"),
     Case("Should I open a savings account?", "knowledge"),
     # ---- honesty

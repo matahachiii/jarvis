@@ -21,7 +21,7 @@ from unittest import mock
 
 import jarvis.tools  # noqa: F401  (registers every tool, including research)
 import jarvis.tools.research as r
-from jarvis.tools.registry import MAX_RESULT_CHARS, registry
+from jarvis.tools.registry import registry
 
 REAL_DOWNLOAD = r.download              # setUp swaps r.download for a fake
 TODAY = "Today is Tuesday 22 December 2026."
@@ -100,7 +100,7 @@ class TestText(ResearchTest):
         result = self.run_tool()
         self.assertTrue(result.success)
         self.assertTrue(result.message.startswith(WEB + " Microsoft - Wikipedia: Microsoft Corporation"), result.message)
-        self.assertLessEqual(len(result.message), MAX_RESULT_CHARS)
+        self.assertLessEqual(len(result.message), r.RESULT_CHARS)
         self.assertTrue(result.message.endswith("..."))
 
     def test_titles_carry_names(self):
@@ -124,7 +124,7 @@ class TestText(ResearchTest):
         huge = {"results": [{"title": f"T{i}", "content": "Microsoft " + "founded " * 300 + "end."} for i in range(10)]}
         self.use(Fake(searx=huge))
         result = self.run_tool()
-        self.assertLessEqual(len(result.message), MAX_RESULT_CHARS)
+        self.assertLessEqual(len(result.message), r.RESULT_CHARS)
         self.assertTrue(result.message.endswith("founded..."), result.message[-30:])
         self.assertNotIn("(truncated)", result.message)
 
@@ -183,13 +183,13 @@ class TestFallback(ResearchTest):
         self.assertTrue(result.message.startswith(f"{TODAY} {r.WIKI_ONLY} {r.WIKI.format(title='Microsoft')}"),
                         result.message)
         self.assertIn("Microsoft was founded by Bill Gates and Paul Allen in 1975.", result.message)
-        self.assertLessEqual(len(result.message), MAX_RESULT_CHARS)
+        self.assertLessEqual(len(result.message), r.RESULT_CHARS)
 
     def test_wikipedia_puts_the_answer_sentence_first(self):
         text = r.ranked_text("H", "Who founded Microsoft?", LONG_INTRO + " Microsoft was founded by Gates in 1975. Zebras run.")
         self.assertTrue(text.startswith("H Microsoft was founded by Gates in 1975."), text)
         self.assertLess(text.index("Microsoft Corporation"), text.index("Zebras"))   # lower scores after, in text order
-        self.assertLessEqual(len(text), MAX_RESULT_CHARS)
+        self.assertLessEqual(len(text), r.RESULT_CHARS)
         self.assertEqual(r.ranked_text("H", "zebras", "First. Second."), "H First. Second.")     # ties: text order
         self.assertTrue(r.ranked_text("H", "x", "word " * 200).endswith("word..."))           # one huge sentence
         self.assertEqual(r.ranked_text("H", "x", ""), "")

@@ -51,6 +51,7 @@ class Tool:
     optional: tuple = ()                # parameter names that are not required
     timeout_s: float = 10.0             # max seconds we wait for the tool
     agent: str = "jarvis"               # who does the work, for the session log (and the village, Phase 6)
+    max_chars: int = MAX_RESULT_CHARS   # the longest result the model gets from this tool
 
     def schema(self) -> dict:
         """The tool definition in the format Ollama (and OpenAI-style APIs) expect."""
@@ -103,11 +104,11 @@ def _coerce(value, ptype: str):
     return value.strip()
 
 
-def _truncate(text: str) -> str:
+def _truncate(text: str, limit: int = MAX_RESULT_CHARS) -> str:
     text = str(text).strip()
-    if len(text) <= MAX_RESULT_CHARS:
+    if len(text) <= limit:
         return text
-    return text[:MAX_RESULT_CHARS - len(TRUNCATED)].rstrip() + TRUNCATED
+    return text[:limit - len(TRUNCATED)].rstrip() + TRUNCATED
 
 
 class ToolRegistry:
@@ -119,7 +120,7 @@ class ToolRegistry:
     # ------------------------------------------------------------ registering
     def tool(self, description: str, parameters: dict | None = None, risk: str = "safe",
              optional: tuple = (), timeout_s: float = 10.0, name: str | None = None,
-             agent: str = "jarvis"):
+             agent: str = "jarvis", max_chars: int = MAX_RESULT_CHARS):
         """
         Decorator: register the function below it as a tool. The function is returned unchanged.
         agent: who does the work in the session log, e.g. "memory" (Phase 5); default "jarvis".
@@ -146,7 +147,7 @@ class ToolRegistry:
                 if signature[pname].default is inspect.Parameter.empty:
                     raise ValueError(f"Tool '{tool_name}': optional parameter '{pname}' needs a default")
             self._tools[tool_name] = Tool(tool_name, description, parameters, risk,
-                                          func, tuple(optional), timeout_s, agent)
+                                          func, tuple(optional), timeout_s, agent, max_chars)
             return func
 
         return register
@@ -173,7 +174,8 @@ class ToolRegistry:
                  No confirm function means the answer is NO.
         """
         result = self._run(name, arguments, confirm)
-        result.message = _truncate(result.message)
+        tool = self.get(name)
+        result.message = _truncate(result.message, tool.max_chars if tool else MAX_RESULT_CHARS)
         return result
 
     def _validate(self, tool: Tool, arguments) -> tuple[dict | None, str | None]:

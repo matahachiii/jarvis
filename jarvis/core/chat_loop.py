@@ -297,6 +297,9 @@ def _answer_turn(brain, conversation: Conversation, tools: ToolRegistry, name: s
         print("  [cut off: the answer reached max_tokens]")
     if turn.capped:
         log.log("event", "tool round cap reached", rounds=turn.rounds)
+    for action in turn.guard:                    # jarvis/core/facts.py stepped in
+        print(f"{DIM}  [facts] {action}{RESET}")
+        log.log("event", "fact check", action=action)
     if turn.declined:
         log.log("event", "all actions declined",
                 tools=[run.name for run in turn.tool_runs if run.result.confirmed is False])

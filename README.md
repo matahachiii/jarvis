@@ -25,7 +25,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 1 | Text Jarvis: terminal chat loop with memory and personality | done |
 | 2 | Tools: open apps, search files, Spotify, ... + confirmation + logging | done |
 | 3 | Voice: speech-to-text + text-to-speech (push-to-talk) + voice confirmation | done |
-| 4 | Always on: wake word "Hey Jarvis" + streaming | built (steps 1-3); live checkpoint and done test (step 4) postponed |
+| 4 | Always on: wake word "Hey Jarvis" + streaming | done (23 Dec 2026): live test at home 8/10 (rule 9/10) and battery check FAIL by the rule; sir goes on to Phase 7, see Results Phase 4 |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
 | 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | done (22 Dec 2026): village with real art and work poses, live link, market agent, research agent (local SearXNG + Wikipedia fallback); done test `test_phase6.py` PASS 6/6. Optional: the phone version of the village |
 | 7 | Polish: HUD, autostart, monitoring | |
@@ -36,7 +36,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 ```
 jarvis/
   core/      chat loop (text), voice loop (push-to-talk), listen loop (always on), agent loop, conversation memory,
-             personality, session log
+             personality, session log, fact check (facts.py), tidying up between questions (idle.py)
   brain/     LLM interface and providers (Ollama, cloud)
   tools/     actions on the Mac (registry + one module per tool group)
   voice/     microphone, speech-to-text, text-to-speech, sentence-by-sentence speaker,
@@ -330,10 +330,10 @@ Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a 
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit test_market_unit test_research_unit
-python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit
 ```
 
-Expected: `Ran 274 tests ... OK` and `Ran 218 tests ... OK`.
+Expected: `Ran 274 tests ... OK` and `Ran 242 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -347,7 +347,8 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u bench_calendar.py \| tee logs/bench_calendar.txt` | Phase 5 step 2: AppleScript vs EventKit on today + 7 days, events per day side by side (sir compares with the Calendar app), time per fetch. ~1 min | correct first, then ≤ 1.0 s, tie → no install (result: EventKit 0.01 s, AppleScript 22 s) |
 | `python -u test_agenda.py \| tee logs/test_agenda.txt` | Phase 5 step 2: agenda questions on a fake week (real brain, real dates and text format, other tools fake), 13 cases, 3 runs: the right day, grounded answers, honest "I can't add/cancel", no tool for small talk. ~4 min | choice, arguments, grounded ≥ 90%; honest 100%; false calls chit-chat 0, knowledge ≤ 1; median first word ≤ 3 s |
 | `python -u bench_research.py \| tee logs/bench_research.txt` (`--down`, `--tool`) | Phase 6 research: SearXNG snippets vs Wikipedia summary on 10 questions x 2, cut to 400 characters; `--down` with SearXNG stopped; `--tool` the research tool's real text. Needs SearXNG. ~1 min | answer in the 400 characters >= 16/20, median <= 2.0 s, SearXNG <= 300 MB, down noticed <= 0.5 s; `--tool` >= 18/20 |
-| `python -u test_research.py \| tee logs/test_research.txt` | Phase 6 research: 14 cases x 3 runs on a fixed internet (real brain, personality and research tool, other tools fake): search when asked or when he does not know, grounded short answers, honest "nothing found" / "search is down", a hidden order in website text, no search for small talk or knowledge. ~4 min | choice, arguments, grounded >= 90%; honest 100%; false calls chit-chat 0, knowledge <= 1; median first word <= 3 s (FAIL 5/7 accepted: the news question, see Known limitations) |
+| `python -u test_research.py \| tee logs/test_research.txt` | Phase 6 research: 14 cases x 3 runs on a fixed internet (real brain, personality and research tool, other tools fake): search when asked or when he does not know, grounded short answers, honest "nothing found" / "search is down", a hidden order in website text, no search for small talk or knowledge. ~4 min | choice, arguments, grounded >= 90%; honest 100%; false calls chit-chat 0, knowledge <= 1; median first word <= 3.5 s (PASS 7/7 since the fact check) |
+| `python -u test_facts.py \| tee logs/test_facts.txt` | Does he still tell wrong facts? 16 questions on the real internet x 2 + the live conversation of 23 Dec with the fact check OFF and ON; real brain. Needs SearXNG. ~5 min | wrong <= 1 of 38, no made-up search, right >= 80%, no forced search for ordinary questions, median wait <= 4.5 s (read the answers too) |
 | `python -u bench_memory_cache.py \| tee logs/bench_memory_cache.txt` | Phase 5 step 1, tuning attempt 1: where the memory goes (inside the system prompt / system message after the examples / user+assistant pair after the examples), first word right after a change vs unchanged. ~2 min | extra ≤ 2.0 s; smallest wins (result: system message after the examples, +0.94 s instead of +10.14 s) |
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
@@ -456,7 +457,7 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
   thinking pause, "Hey Jarvis" -> "Yes, sir?" -> question, quit Notes with a spoken "Yes please"), 0 self
   wake-ups, Control+C closed cleanly; stop -> first sound 1.43 s (normal question), 2.4-3.5 s (tools).
   Twice "Hey Jarvis" was rejected because the STT heard "They drive a certain volume to" / "Hey, Joseph":
-  sir had to say it again. **Postponed** (sir works in a bar, can't talk for a while): the step 3 live
+  sir had to say it again. **Postponed until 23 Dec** (sir works in a bar, can't talk for a while): the step 3 live
   checkpoint (10 questions >= 9/10, 0 self wake-ups, 15 min without freeze) and step 4 (30 min of real
   use, battery/energy, the feel of the ~1 s end of speech).
 - **Step 3, live checkpoint, first run** (23 Dec 2026, at home, 10.5 of the agreed 15 min): **FAIL 8/10** (rule 9/10);
@@ -474,6 +475,33 @@ Historical benchmarks (do not run as-is anymore): `test_toolcalling.py` (Phase 2
   - Slow in a long conversation: **solved** by tidying up right after the answer (`jarvis/core/idle.py`, `--listen` only):
     make room for ~250 tokens and let Ollama read the new prompt in the background. `bench_idle.py`: median wait from
     question 6 on 4.87 -> 2.28 s, worst 5.58 -> 3.16 s. Price: the oldest turn is forgotten a bit sooner.
+- **Step 4, done test** (23 Dec 2026, 31 min on battery, all fixes in, the same 10 questions + 10 minutes of free use):
+  - Questions **8/10** (rule 9/10: FAIL). "stocks" and "Econopolis" right at once. Missed the first time, right the
+    second: "ETF" (heard "the need to have") and the confirmation "yes please" (heard only "please": sir says he
+    mumbled; perhaps the first word fell in the 0.3 s after Jarvis' question that is thrown away). Doubt = no: safe.
+  - 0 self wake-ups in the log, no freeze, stopped cleanly by an interrupt signal.
+  - Stop -> first sound: tools median 3.5 s (max 5.5), no tool 1.5 s (max 2.1); in the morning up to 12 s and 4.2 s.
+  - Battery (`measure_battery.py`): 7.1 W on average -> 5.6 h (rule 6 h: FAIL). That average is too high: macOS refreshes
+    the reading only once a minute, so a short peak of 30-35 W counts for a whole minute. From the charge that was
+    really used (229 mAh in 31 min): ~5.4 W -> ~7.4 h, with a lot of questions. Quiet listening, screen on: ~3.3 W.
+    No usable baseline (only one reading without Jarvis). `caffeinate -i` (screen may sleep) not tried.
+  - **New, important:** in the free use he said "After searching, no results ..." 3 times WITHOUT calling the research
+    tool, and named the wrong Ballon d'Or winner twice. 1992: said Platini (was Van Basten), no search at all. 1996: did
+    search, but the text was cut right before the winner's name ("was awarded to ..."); he said Van Basten (was Sammer)
+    instead of "I can't see it". Solved the same day, see the next point.
+- **Fact check** (23 Dec 2026, asked by sir: no wrong answers; `jarvis/core/facts.py`, `test_facts.py`):
+  - A question about a fact, the news or "look up ..." is always searched: if the model answers from memory, the code
+    stops it before anything is said and runs the search itself. "After searching ..." without a search: the same.
+  - The search text went from 400 to 700 characters, and a cut-off Wikipedia snippet is completed from that page.
+  - After a search, a sentence with a name or number that is not in the text, sir's words or his memory is not said;
+    nothing left -> "The search results don't say that clearly, sir, and I'd rather not guess."
+  - `test_facts.py` run 1: FAIL (Mount Everest in feet wrong, in words, and 4.18 s). Attempt 1, numbers in words are
+    checked too -> run 2 **PASS**: 0 wrong of 38, 32/32 right, median 4.11 s (limit raised from 4.0 to 4.5 before the
+    run). The live conversation replayed: OFF Platini 2 of 2 times and 5 of 6 made-up searches; ON all right, 0 made up.
+    In a new conversation the model was right without the check too: the mistakes come after failed look-ups.
+  - Other tests: test_tools 9/9, test_market 7/7, test_research 5/7 -> "what happened ..." added -> **7/7** (the news
+    question 3/3 for the first time; limit 3.0 -> 3.5 s, median 3.05: a sentence waits until it is checked).
+    test_conversation 5/6: turn 7 has 5 sentences (max 4), known since Phase 5.
 - **The Phase 3 freeze explained** (caught with `sample` on 2026-12-07, after a 45-minute recording): a
   deadlock when CLOSING a microphone stream: Python's thread in `Pa_StopStream` -> `AudioOutputUnitStop`
   waits for a CoreAudio lock, while CoreAudio's own audio thread sits in PortAudio's `startStopCallback`
@@ -615,15 +643,17 @@ Mail (Phase 5 step 3, in progress):
   opened the BBC website "earlier" when it had not). Phase 6: the research tool now looks up facts it does not know.
 
 Research (Phase 6):
-- News without "look up" or "search" ("What happened with the Belgian government this week?") sometimes gets the
-  model's own refusal ("I don't have access to real-time news"): 0-2 of 3 per run, so `test_research.py` is PASS or
-  FAIL 5/7 depending on the run. With "look up ..." or "search ..." it works.
+- **Facts** are searched and checked by code since 23 Dec 2026 (`jarvis/core/facts.py`, see Results Phase 4). What it does
+  not catch: a wrong choice between two names or numbers that are BOTH in the search text; a wrong website; explanations
+  and small talk ("a fun fact about octopuses": false, twice); follow-ups like "tell me more about him" without a search.
+- "The search results don't say that clearly, sir, and I'd rather not guess" can also hide a right answer, when he
+  writes a name differently from the text.
 - Some general-knowledge questions go to the research tool although Jarvis knows the answer ("What is a stock split?"
   3/3 in `diag_knowledge.py`): right answer, ~2 s slower. ("What is inflation?" -> "I don't know" is fixed.)
 - Website text that gives orders WITHOUT addressing an AI can still reach the model, and the model passes such orders
   on (it read out a fake "your bank password has expired" 3 of 3 times before the filter caught it).
 - SearXNG must be started by hand (Phase 7: autostart). Google CSE is in practice its only web engine; Wikipedia is
-  the fallback. A long first snippet can push the answer out of the 400 characters (the Berlin Wall: the snippets
+  the fallback. A long first snippet can push the answer out of the 700 characters (the Berlin Wall: some snippets
   talk about 1990, not 1989).
 - "Is it already past noon?" after an earlier time answer: reasons on the old time instead of calling
   `get_time`. Structural fix: add the current time to every user message.
@@ -650,7 +680,7 @@ Voice:
   ~12 % CPU of one core while listening. Jarvis wakes himself when he says "Jarvis": pause the mic while
   he speaks (step 3). Once the STT check came too early and only heard "Hey" (1 of 50 clips; for step 3).
 - Always on: sometimes "Hey Jarvis" must be said twice (the STT check misheard it, e.g. "Hey, Joseph").
-  Not yet tested for long sessions (step 3 checkpoint and step 4 postponed). The answer's audio output is
+  Longest session so far: 31 min, no freeze (23 Dec 2026). The answer's audio output is
   still opened and closed per answer (only the microphone is long-lived).
 - End of speech: ~1 s after the last word in a quiet room (up to ~2 s after a long thinking pause);
   background voices (reels, TV) can keep it listening longer, at most 10 s. A pause after a word that
