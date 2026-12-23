@@ -23,8 +23,15 @@ canvas { display:block; width:100%; height:100%; }
 #panel button[aria-pressed=true] { background:var(--cyan); color:var(--navy); border-color:var(--cyan); }
 #panel button:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
 #status { color:var(--soft); margin-left:auto; min-width:16ch; }
+/* inside the HUD (/?hud): the whole window, no buttons or bubbles; the camera (village.js, part 6) moves #village */
+.hud #panel, .hud .bubble, .hud .house { display:none; }
+.hud #stage { display:block; position:relative; }
+.hud #village { position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform; }
+#backdrop { position:absolute; inset:-60px; background-size:cover; background-position:center 70%; filter:blur(26px) brightness(.62); }   /* the forest goes on around it */
+.hud canvas { image-rendering:pixelated; }
 #error { padding:24px; max-width:60ch; }
 </style>
+<script>if (new URLSearchParams(location.search).has("hud")) document.documentElement.classList.add("hud");</script>
 </head>
 <body>
 <main id="stage"><div id="village"><canvas id="canvas" width="1536" height="1274" role="img" aria-label="Pixel-art village with Jarvis and his agents"></canvas></div></main>

@@ -165,6 +165,9 @@ class Speaker:
         self._texts = queue.Queue()      # sentences waiting for synthesis (None = the thread must end)
         self._lock = threading.Lock()    # protects everything below that two threads touch
         self._chunks = deque()           # synthesized audio waiting to be played, in order
+        self._captions = deque()         # the text of each chunk
+        self.on_sentence = None          # function(text, seconds), called when a chunk starts to sound (the HUD);
+                                         # it runs in the audio thread, so it may never wait (jarvis/core/live.py)
         self._pos = 0                    # how far the first chunk has been played
         self._pending = 0                # sentences queued or being synthesized
         self._finishing = False          # finish() was called: no more text will come
@@ -236,6 +239,7 @@ class Speaker:
         self._stopped = True
         with self._lock:
             self._chunks.clear()
+            self._captions.clear()
             self._pos = 0
         while True:                      # empty the text queue
             try:
@@ -317,6 +321,7 @@ class Speaker:
                     continue
                 if len(result.audio):
                     self._chunks.append(result.audio)
+                    self._captions.append(sentence)
                 self._pending -= 1
                 self.sentences.append({"text": sentence, "spoken": spoken, **result.stats})
 
@@ -327,6 +332,10 @@ class Speaker:
         with self._lock:
             while filled < frames and self._chunks:
                 chunk = self._chunks[0]
+                if self._pos == 0:
+                    text = self._captions.popleft() if self._captions else ""
+                    if self.on_sentence is not None:
+                        self.on_sentence(text, len(chunk) / self.sample_rate)
                 take = min(frames - filled, len(chunk) - self._pos)
                 out[filled:filled + take] = chunk[self._pos:self._pos + take]
                 filled += take

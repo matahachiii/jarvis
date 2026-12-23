@@ -155,6 +155,16 @@ class TestServer(TempLogs):
         for after in ("-1", "abc", "999", "1.5"):
             self.assertEqual(self.get(f"/events?after={after}")[0], 200)
 
+    def test_the_hud(self):
+        page = Path(__file__).parent / "village"
+        for name in ("hud.html", "hud.js"):
+            (self.page / name).write_bytes((page / name).read_bytes())
+        status, body = self.get("/hud")
+        self.assertEqual(status, 200)
+        self.assertIn('src="hud.js"', body)
+        self.assertEqual(self.get("/hud.js")[0], 200)
+        self.assertEqual(self.get("/hud.html")[0], 404)           # only the names in PAGE_FILES
+
     def test_other_websites_are_refused(self):
         self.assertEqual(self.get("/events?after=0", host="evil.example.com")[0], 403)
         self.assertEqual(self.get("/events?after=0", host="localhost:8765")[0], 200)

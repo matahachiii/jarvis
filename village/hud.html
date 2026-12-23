@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jarvis</title>
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root { --navy:#0a0e26; --line:#3d4877; --ink:#f3f7ff; --soft:#b9c4e6; --cyan:#94f3f5; --amber:#facc6b; --red:#ff7d7d;
+  --instrument:"DIN Alternate","Avenir Next Condensed","Barlow Semi Condensed","Arial Narrow",sans-serif; --text:"Avenir Next",Avenir,"Segoe UI",sans-serif;
+  --glide:1s cubic-bezier(.45,.05,.2,1); }
+* { box-sizing:border-box; }
+html, body { height:100%; margin:0; }
+body { background:var(--navy); color:var(--ink); font:16px/1.45 var(--text); overflow:hidden; position:relative; }
+
+/* --- behind everything: the village, darker while nothing happens --- */
+#village { position:absolute; inset:-14px; width:calc(100% + 28px); height:calc(100% + 28px); border:0; pointer-events:none;
+  filter:brightness(.5) saturate(.85) blur(1.6px); transition:filter 1.1s ease; }
+body[data-scene=awake] #village { filter:brightness(.7) saturate(1) blur(.8px); }
+body[data-scene=work] #village { filter:brightness(1) saturate(1) blur(0); }
+body[data-state=off] #village { filter:brightness(.17) saturate(.5) blur(3px); }
+.shade { position:absolute; inset:0; pointer-events:none; }
+#shade_left { background:linear-gradient(90deg,rgba(10,14,38,.96),rgba(10,14,38,.84) 18%,rgba(10,14,38,0) 32%); }
+#shade_bottom { background:linear-gradient(0deg,rgba(10,14,38,.96) 8%,rgba(10,14,38,.8) 24%,rgba(10,14,38,0) 46%); transition:opacity 1s; }
+body[data-scene=rest] #shade_bottom { opacity:.5; }       /* the whole village stays visible */
+
+/* --- the ring: large in the middle, small at the top while an agent works --- */
+#ring { position:absolute; left:50%; top:41%; width:min(46vw,64vh); aspect-ratio:1; transform:translate(-50%,-50%); transition:transform var(--glide); }
+#ring canvas { display:block; width:100%; height:100%; position:relative; }
+#ring::before { content:""; position:absolute; inset:-6%; border-radius:50%; background:radial-gradient(closest-side,rgba(10,14,38,.92) 62%,rgba(10,14,38,0)); opacity:.38; transition:opacity 1s; }
+body[data-scene=work] #ring { transform:translate(-50%,calc(-50% - 27vh)) scale(.4); }
+body[data-scene=work] #ring::before { opacity:1; }
+#wave { position:absolute; left:50%; top:41%; width:min(20vw,27vh); aspect-ratio:1; margin:0; border:2px solid var(--cyan); border-radius:50%; transform:translate(-50%,-50%); opacity:0; pointer-events:none; }
+#wave.go { animation:wave 1.3s cubic-bezier(.15,.6,.4,1); }
+@keyframes wave { from { opacity:.9; transform:translate(-50%,-50%) scale(1); } to { opacity:0; transform:translate(-50%,-50%) scale(6.5); } }
+
+/* --- left: clock, systems, load --- */
+#left { position:absolute; left:clamp(22px,3vw,48px); top:clamp(18px,3.4vh,36px); width:clamp(190px,19vw,270px); }
+#time { font:clamp(44px,5.4vw,78px)/1 var(--instrument); font-variant-numeric:tabular-nums; }
+#date { font:19px var(--instrument); color:var(--soft); margin-top:6px; }
+#system_list { list-style:none; margin:clamp(20px,5vh,54px) 0 0; padding:0; }
+#system_list li { display:grid; grid-template-columns:22px 1fr auto; align-items:baseline; padding:8px 0; }
+#system_list li::before { content:""; width:10px; height:10px; border-radius:50%; background:var(--cyan); }
+#system_list li.busy::before { background:none; border:2px solid var(--amber); animation:blink 1s infinite alternate; }
+#system_list li.down::before { background:var(--red); border-radius:0; }
+#system_list li.idle::before { background:none; border:2px solid var(--line); }
+@keyframes blink { to { opacity:.25; } }
+#system_list small { font-size:14px; color:var(--soft); }
+#system_list li.busy small { color:var(--amber); }
+#system_list li.down small { color:var(--red); }
+#load { margin-top:clamp(14px,3vh,30px); }
+.meter { display:flex; justify-content:space-between; font-variant-numeric:tabular-nums; }
+.meter span:last-child { color:var(--soft); font-size:14px; }
+.bar { height:4px; background:rgba(61,72,119,.55); margin:5px 0 13px; }
+.bar i { display:block; height:100%; width:0; background:var(--cyan); transition:width .6s; }
+.bar.high i { background:var(--amber); }
+
+/* --- bottom: what he does, the question, the answer --- */
+#talk { position:absolute; left:50%; bottom:64px; transform:translateX(-50%); width:min(62vw,900px); height:20vh; min-height:140px; text-align:center;
+  display:flex; flex-direction:column; justify-content:flex-start; }
+#state { font:clamp(24px,2.5vw,36px)/1.1 var(--instrument); margin:0; }
+#talk p { margin:6px 0 0; text-wrap:balance; overflow-wrap:anywhere; }
+#question { color:var(--soft); font-size:18px; }
+#answer { font-size:clamp(20px,1.9vw,27px); line-height:1.35; overflow-y:auto; position:relative; scrollbar-width:none; scroll-behavior:smooth; }
+#answer.long { font-size:clamp(17px,1.5vw,21px); }
+#answer span { animation:word .35s both; }
+@keyframes word { from { opacity:0; filter:blur(4px); } }
+
+body[data-live] #talk { bottom:34px; }                     /* no demo buttons: more room */
+
+#demo { position:absolute; left:0; right:0; bottom:0; display:flex; flex-wrap:wrap; gap:8px; justify-content:center; padding:10px; }
+#demo button { min-height:34px; padding:3px 12px; background:rgba(10,14,38,.7); border:1px solid var(--line); color:var(--soft); font:15px var(--text); cursor:pointer; }
+#demo button:hover { color:var(--ink); border-color:var(--cyan); }
+#demo button:focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
+
+@media (max-height:640px) { #system_list { margin-top:14px; } #system_list li { padding:4px 0; } #talk { min-height:120px; } }
+@media (max-width:760px) { #left { width:150px; } #talk { width:92vw; } #system_list small { display:none; } }
+@media (prefers-reduced-motion:reduce) { *, *::before { transition:none !important; animation:none !important; } }
+</style>
+</head>
+<body data-state="listening" data-scene="rest">
+<iframe id="village" src="/?hud" title="The village" tabindex="-1" aria-hidden="true"></iframe>
+<div class="shade" id="shade_left"></div><div class="shade" id="shade_bottom"></div>
+<div id="wave"></div>
+<div id="ring"><canvas id="canvas" aria-hidden="true"></canvas></div>
+<aside id="left">
+  <div id="time"></div><div id="date"></div>
+  <ul id="system_list" aria-label="Systems"></ul>
+  <section id="load" aria-label="Load of this Mac">
+    <div class="meter"><span>Memory</span><span id="ram"></span></div><div class="bar" id="ram_bar"><i></i></div>
+    <div class="meter"><span>Processor</span><span id="cpu"></span></div><div class="bar" id="cpu_bar"><i></i></div>
+  </section>
+</aside>
+<main id="talk"><h1 id="state" role="status"></h1><p id="question"></p><p id="answer" aria-live="polite"></p></main>
+<nav id="demo" aria-label="Demo"></nav>
+<script src="hud.js"></script>
+</body>
+</html>

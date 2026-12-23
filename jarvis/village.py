@@ -7,8 +7,11 @@ It opens http://127.0.0.1:8765 in the browser. While Jarvis runs in any mode (te
 this program follows his session logs and passes new lines on to village/village.js, which acts them out.
 Jarvis himself does not know about it: nothing changes in his code, and he keeps working without it.
 
-Privacy: only this Mac can reach the page (127.0.0.1), and the page only hears THAT something happened
+The same server gives the Jarvis interface at http://127.0.0.1:8765/hud (Phase 7, jarvis/hud.py).
+
+Privacy: only this Mac can reach the page (127.0.0.1), and the village only hears THAT something happened
 (which agent, which tool, did it work, how long). What sir said, the answers and the calendar stay in the log.
+The HUD does show the question and the answer (sir's choice): /hud/events answers only to a page of this server.
 """
 
 import argparse
@@ -26,6 +29,8 @@ PAGE_FILES = {   # the only files this server gives away
     "/": ("index.html", "text/html; charset=utf-8"),
     "/village.js": ("village.js", "text/javascript; charset=utf-8"),
     "/sprites.js": ("sprites.js", "text/javascript; charset=utf-8"),
+    "/hud": ("hud.html", "text/html; charset=utf-8"),          # the Jarvis interface (Phase 7), village inside
+    "/hud.js": ("hud.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -87,7 +92,7 @@ class LogFollower:
             return {"next": total, "events": self.events[number:]}
 
 
-def make_handler(follower: LogFollower, page_folder: Path):
+def make_handler(follower: LogFollower, page_folder: Path, live=None, health=None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             # Another website could try to read this server through the browser: only accept our own address.
@@ -98,6 +103,17 @@ def make_handler(follower: LogFollower, page_folder: Path):
             if url.path == "/events":
                 after = parse_qs(url.query).get("after", [""])[0]
                 answer = follower.since(int(after) if after.isdecimal() else None)
+                return self.reply(200, "application/json", json.dumps(answer).encode())
+            if url.path in ("/hud/events", "/hud/systems") and live is not None:
+                # Browsers say where a request comes from: another website gets nothing, not even the waiting time.
+                if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                    return self.reply(403, "text/plain", b"Only for the HUD.")
+                if url.path == "/hud/systems":
+                    return self.reply(200, "application/json", json.dumps(health.report()).encode())
+                query = {key: values[0] for key, values in parse_qs(url.query).items()}
+                after = query.get("after", "")
+                answer = live.news(query.get("session", ""), int(after) if after.isdecimal() else 0,
+                                   {"true": True, "false": False}.get(query.get("alive")))
                 return self.reply(200, "application/json", json.dumps(answer).encode())
             if url.path in PAGE_FILES:
                 name, kind = PAGE_FILES[url.path]
@@ -122,7 +138,10 @@ def make_handler(follower: LogFollower, page_folder: Path):
 
 
 def make_server(log_folder: Path, page_folder: Path, port: int = PORT) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(LogFollower(log_folder), page_folder))
+    from jarvis.hud import Health, LiveFollower      # here, not at the top: jarvis/autostart.py imports this file
+
+    handler = make_handler(LogFollower(log_folder), page_folder, LiveFollower(log_folder), Health())
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
     return server
 

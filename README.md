@@ -28,7 +28,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 4 | Always on: wake word "Hey Jarvis" + streaming | done (23 Dec 2026): live test at home 8/10 (rule 9/10) and battery check FAIL by the rule; sir goes on to Phase 7, see Results Phase 4 |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
 | 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | done (22 Dec 2026): village with real art and work poses, live link, market agent, research agent (local SearXNG + Wikipedia fallback); done test `test_phase6.py` PASS 6/6. Optional: the phone version of the village |
-| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; step 2 (the village too) done; next: the HUD, monitoring, a Jarvis icon to double click |
+| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; steps 2-4 (the village too, the HUD, the HUD follows the real Jarvis) done; next: Jarvis speaks up when a restart fails, a Jarvis icon to double click |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
 ## Project structure
@@ -36,7 +36,8 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 ```
 jarvis/
   core/      chat loop (text), voice loop (push-to-talk), listen loop (always on), agent loop, conversation memory,
-             personality, session log, fact check (facts.py), tidying up between questions (idle.py)
+             personality, session log, fact check (facts.py), tidying up between questions (idle.py),
+             live channel for the HUD (live.py)
   brain/     LLM interface and providers (Ollama, cloud)
   tools/     actions on the Mac (registry + one module per tool group)
   voice/     microphone, speech-to-text, text-to-speech, sentence-by-sentence speaker,
@@ -46,9 +47,11 @@ jarvis/
   agents/    specialist agents (the village)
   memory/    persistent memory: facts sir asked Jarvis to remember (data/memory/memory.json)
   village.py small local web server: shows the village live (python -m jarvis.village)
+  hud.py     what the Jarvis interface needs to know: the live moments, are the services alive, memory, processor
   autostart.py SearXNG and the village as background services of macOS: start at login, restart after a crash
              (python -m jarvis.autostart)
-village/     the village page: index.html, village.js (animation), sprites.js (all pictures, made by build_village.py)
+village/     the village page: index.html, village.js (animation), sprites.js (all pictures, made by build_village.py);
+             the Jarvis interface: hud.html, hud.js, with the village as its background
 assets/      village/raw = original art, never edited; village/sprites = the small game versions
 config/      settings (config.toml) and Jarvis' personality (personality.md)
 data/        local data (not in git): Kokoro model files, openWakeWord ONNX models (reserve engine),
@@ -228,6 +231,26 @@ behind the real answer; when more than 3 jobs wait, the oldest are dropped.
 - While an agent works it shows its work pose (a 2x2 sheet `raw/characters/<name>_work.png`, 3 frames per second);
   without one it just stands still.
 
+### The Jarvis interface (HUD)
+
+```bash
+open http://127.0.0.1:8765/hud         # full screen: Control+Command+F
+python -m jarvis --listen              # also with --voice, or typed
+```
+
+One screen: the village fills the background. While Jarvis waits, the ring is large in the middle and the village dark.
+"Hey Jarvis" lights it up; when an agent is needed the ring moves up and the camera glides to its house. The words appear
+while he says them. On the left: time, systems, memory, processor. The ring: 60 marks = the seconds, 4 arcs = the houses
+of the village (Jarvis on top, library right, post office below, market left), the middle = what he does.
+
+How it knows: `jarvis/core/live.py` writes every moment to `logs/live.jsonl` (only the current session; the session log
+is too late, it gets an answer after he has spoken it) -> `jarvis/hud.py` in the village server -> `village/hud.js`.
+Jarvis never waits for the HUD and works the same without it. Services: "Restarting" when one is down, "Does not
+restart" after 30 s. `/hud?demo` = buttons with made-up moments, to try a new look.
+
+Privacy: unlike the village, the HUD shows the question and the answer (sir's choice), so also the calendar. Only a page
+of this server on this Mac gets them.
+
 ### Web search (SearXNG, research agent)
 
 The research tool searches through sir's own SearXNG on this Mac (installed without Docker in `~/searxng`,
@@ -350,10 +373,10 @@ Unit tests (no LLM, no microphone, no sound, no real Mac actions, mocks only, a 
 
 ```bash
 python -m unittest test_registry test_conversation_unit test_agent test_tools_basic test_tools_mac test_tools_media test_tools_files test_tools_weather test_memory_unit test_agenda_unit test_village_unit test_market_unit test_research_unit test_autostart_unit
-python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit
+python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit test_hud_unit
 ```
 
-Expected: `Ran 295 tests ... OK` and `Ran 242 tests ... OK`.
+Expected: `Ran 296 tests ... OK` and `Ran 271 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -370,6 +393,7 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u test_research.py \| tee logs/test_research.txt` | Phase 6 research: 14 cases x 3 runs on a fixed internet (real brain, personality and research tool, other tools fake): search when asked or when he does not know, grounded short answers, honest "nothing found" / "search is down", a hidden order in website text, no search for small talk or knowledge. ~4 min | choice, arguments, grounded >= 90%; honest 100%; false calls chit-chat 0, knowledge <= 1; median first word <= 3.5 s (PASS 7/7 since the fact check) |
 | `python -u test_facts.py \| tee logs/test_facts.txt` | Does he still tell wrong facts? 16 questions on the real internet x 2 + the live conversation of 23 Dec with the fact check OFF and ON; real brain. Needs SearXNG. ~5 min | wrong <= 1 of 38, no made-up search, right >= 80%, no forced search for ordinary questions, median wait <= 4.5 s (read the answers too) |
 | `python -u test_autostart.py \| tee logs/test_autostart.txt` | Phase 7 steps 1-2: SearXNG, Ollama and the village run through launchd, 5 real searches, all three stopped by force once, the new village sees a made-up tool line. Quit Jarvis first. ~15 s | 10/10: median search <= 2.0 s; each back within 20 s; the line arrives within 2 s without text; village <= 50 MB; then after a restart of the Mac `autostart status` three times OK |
+| `python -u measure_hud.py \| tee logs/measure_hud.txt` | Phase 7 step 4: the whole Mac 60 s without and with the open HUD, Jarvis off. Close the HUD first, do not touch the Mac. ~2.5 min | processor at most +10 points, memory at most +500 MB |
 | `python -u diag_background.py \| tee logs/diag_background.txt` | Phase 7 step 2: may a background program read this folder on the Desktop? Run it again when the village stays empty | run 1 reads everything (sir may click Allow), run 2 within 10 s without a question |
 | `python -u bench_memory_cache.py \| tee logs/bench_memory_cache.txt` | Phase 5 step 1, tuning attempt 1: where the memory goes (inside the system prompt / system message after the examples / user+assistant pair after the examples), first word right after a change vs unchanged. ~2 min | extra ≤ 2.0 s; smallest wins (result: system message after the examples, +0.94 s instead of +10.14 s) |
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
@@ -641,6 +665,16 @@ as text; what fails is restarted silently and shown in the HUD, Jarvis only spea
   new checks: PASS 10/10. Village back in 0.3 s after a crash, 21 MB, a line in logs/ arrives at once and without text;
   search median 0.46 s. Live: sir asked for the Nvidia price and saw Jarvis walk to the market stall.
   Still to see: the village after a restart of the Mac (`autostart status`).
+- **Step 3, the HUD** (demo first, sir judged the look): version 1 had the ring in the middle and a small village beside
+  it; sir wanted it dynamic: village as the background, camera that follows Jarvis and zooms in on the house, filmic;
+  then the whole village visible while he waits. A question without an agent: the ring stays, the village only lights up.
+- **Step 4, the HUD follows the real Jarvis.** Live by voice, 5 kinds of questions (market, research, calendar, small
+  talk, close Notes + "yes"): all right on the screen according to sir. Waiting time with the open HUD against the same
+  kind of question earlier that day (one try each, so only a hint): research 5.3 s (was 4.7-5.5), open an app 3.5 (3.3-3.4),
+  no tool 1.5 (0.9-2.1), market 4.5 (3.8), calendar 4.7 (3.0-4.0). The first spoken piece took longer to make (1.0 s
+  instead of ~0.5 at the market question); the model itself was as fast as before (~16 tokens per second).
+  `measure_hud.py`: PASS by its rule (processor -1.1 points, memory -21 MB), but an open page cannot cost less than
+  nothing: it ran right after Jarvis quit, with 7.1 of the 8 GB in use. To repeat in the done test of Phase 7.
 
 ## Budgets (MacBook Air M1, 8 GB)
 

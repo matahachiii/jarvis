@@ -19,6 +19,7 @@ import time
 from datetime import datetime, timedelta
 
 from jarvis.brain import create_brain
+from jarvis.core import live
 from jarvis.core.agent import run_turn
 from jarvis.core.config import load_config
 from jarvis.core.conversation import Conversation, estimate_tokens
@@ -225,6 +226,7 @@ def answer(brain, conversation: Conversation, tools: ToolRegistry, name: str, lo
     try:
         return _answer_turn(brain, conversation, tools, name, log, speaker, heard_at, confirm)
     finally:
+        live.tell("ready")                   # also after an error or Control+C: he waits for sir again
         if memory_changes() != changes_before:
             try:
                 refresh_memory(conversation, log)
@@ -246,6 +248,8 @@ def _answer_turn(brain, conversation: Conversation, tools: ToolRegistry, name: s
     """
     out = TerminalOutput(name)
     marks = {}   # first_text: when the first text came; speech_error: the audio failed mid-answer
+    if speaker is not None:
+        speaker.on_sentence = live.say       # the HUD shows the words while he says them
 
     def on_text(piece: str) -> None:
         out.text(piece)
@@ -259,6 +263,11 @@ def _answer_turn(brain, conversation: Conversation, tools: ToolRegistry, name: s
             marks["speech_error"] = error
             speaker.stop()
 
+    def on_tool_call(tool_name, args):
+        out.tool_call(tool_name, args)
+        tool = tools.get(tool_name)
+        live.tell("tool", tool=tool_name, agent=(tool.agent if tool else None) or "jarvis")
+
     def on_tool_result(tool_name, args, result):
         out.tool_result(tool_name, args, result)
         # Logged at once: the action really happened, even if the turn fails or is interrupted later
@@ -269,7 +278,7 @@ def _answer_turn(brain, conversation: Conversation, tools: ToolRegistry, name: s
 
     try:
         turn = run_turn(brain, conversation, tools, confirm=confirm,
-                        on_text=on_text, on_tool_call=out.tool_call, on_tool_result=on_tool_result)
+                        on_text=on_text, on_tool_call=on_tool_call, on_tool_result=on_tool_result)
         out.end_line()
     except KeyboardInterrupt:
         _silence(speaker)
@@ -328,6 +337,7 @@ def _answer_turn(brain, conversation: Conversation, tools: ToolRegistry, name: s
             speech["release_to_audio_s"] = marks["first_text"] - heard_at + speech["first_audio_s"]
         speech = {key: round(value, 3) if isinstance(value, float) else value for key, value in speech.items()}
         extra["speech"] = speech
+    live.tell("answer", text=turn.text)
     log.log("assistant", turn.text, **extra)
     if speech_event:
         log.log("event", speech_event)
@@ -363,6 +373,7 @@ def start_brain(brain, conversation: Conversation, tools: ToolRegistry) -> bool:
 
 
 def main() -> None:
+    live.start("text")
     config = load_config()
     name = config["jarvis"]["name"]
     brain = create_brain(config)
@@ -374,6 +385,7 @@ def main() -> None:
 
     log = SessionLog()
     log.log("system", conversation.messages[0]["content"], brain=brain.name, tools=registry.names)
+    live.tell("ready")
     print(f"{name} is ready. Type /help for commands.  (log: logs/{log.path.name})\n")
 
     while True:
@@ -392,6 +404,7 @@ def main() -> None:
 
         conversation.add_user(user_text)
         log.log("user", user_text)
+        live.tell("question", text=user_text)
         answer(brain, conversation, registry, name, log)
         print()  # blank line between turns
 

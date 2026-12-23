@@ -1,9 +1,11 @@
 /*
 village.js - the Jarvis village (Phase 6): Jarvis walks to an agent, the agent works, Jarvis walks back.
 
-Two ways to open it:
+Three ways to open it:
 - double click village/index.html        demo: you press the buttons, no server and no internet needed
 - python -m jarvis.village              live: the village follows the real Jarvis (jarvis/village.py)
+- /?hud                                 the background of the Jarvis interface (hud.html): hud.js tells it what to play
+                                        and where to look (window.villageApi); it does not follow the log itself
 
 How it works, from top to bottom:
 1. SETTINGS   where everything stands, how fast everybody walks
@@ -13,6 +15,7 @@ How it works, from top to bottom:
               lines; in live mode followJarvis() asks the server twice per second for the real ones.
 5. DRAWING    30 times per second: scene, buildings and figures from back to front, glow, bubbles
               While an agent works it shows its work pose (<name>_work: 2x2 cells, 4 frames), if there is one.
+6. CAMERA     only for the HUD: glides over the village and zooms in on the house where the work is
 */
 "use strict";
 
@@ -20,7 +23,8 @@ How it works, from top to bottom:
 const SPRITES = window.SPRITES || {};        // all pictures, from sprites.js (made by build_village.py)
 const WIDTH = 1536, HEIGHT = 1274;
 const CELL = 96, FEET = 87;                 // one cell of a walk sheet, and the row the feet stand on
-const WALK_SPEED = 210, STROLL_SPEED = 75;  // pixels per second
+const HUD = new URLSearchParams(location.search).has("hud");
+const WALK_SPEED = HUD ? 400 : 210, STROLL_SPEED = 75;  // pixels per second (HUD: keep up with the spoken answer)
 const WORK_FPS = 3;                         // frames per second of a work pose (4 frames: one loop in 1.3 s)
 const MIN_WORK_S = 2.6;                     // a tool takes 0.06-0.7 s: too short to see, so work at least this long
 const MAX_WORK_S = 8;
@@ -185,6 +189,7 @@ const MAX_QUEUE = 3;                        // Jarvis is faster than his legs: d
 const queue = [];
 const working = {};                         // house name -> true while somebody works there
 let running = false;
+let stay = false;
 
 /**
  * Act out one line of the session log:
@@ -209,7 +214,10 @@ async function runQueue() {
   running = true;
   const jarvis = FIGURES.jarvis;
   jarvis.interrupt();
-  while (queue.length) await actOut(queue.shift(), jarvis);
+  while (queue.length || stay) {            // stay: the HUD keeps him at the house while he speaks
+    if (queue.length) await actOut(queue.shift(), jarvis);
+    else await wait(0.2);
+  }
   running = false;
   if (await jarvis.goTo("hall", WALK_SPEED)) jarvis.live();
 }
@@ -358,6 +366,19 @@ function draw() {
     ctx.fillRect(fly.x + Math.sin(t) * 46, fly.y + Math.cos(t * 1.3) * 30, 4, 4);
   }
   ctx.globalAlpha = 1;
+  if (HUD) fadeEdges();
+}
+
+/** HUD: the sides of the picture melt into the blurred forest behind it (#backdrop). */
+function fadeEdges() {
+  const side = 170;
+  ctx.globalCompositeOperation = "destination-out";
+  for (const [from, to] of [[0, side], [WIDTH, WIDTH - side]]) {
+    const fade = ctx.createLinearGradient(from, 0, to, 0);
+    fade.addColorStop(0, "#000"); fade.addColorStop(0.3, "rgba(0,0,0,.72)"); fade.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = fade; ctx.fillRect(Math.min(from, to), 0, side, HEIGHT);
+  }
+  ctx.globalCompositeOperation = "source-over";
 }
 
 function drawBubbles() {
@@ -380,7 +401,7 @@ let lastTime = 0;
 function tick(time) {
   requestAnimationFrame(tick);
   const dt = (time - lastTime) / 1000;
-  if (dt < 1 / 31) return;                  // 30 frames per second is enough, easy on the battery
+  if (dt < pace) return;                    // 30 frames per second is enough, easy on the battery
   lastTime = time;
   now += Math.min(dt, 0.1);
   for (const figure of Object.values(FIGURES)) figure.move(Math.min(dt, 0.1));
@@ -391,7 +412,67 @@ function tick(time) {
   drawBubbles();
 }
 
+// --- 6. CAMERA (only in the HUD) ---------------------------------------------------------------
+// What the camera looks at (a point in the village), how close, and where on the screen that point must be
+// (0-1; the ring is at the top, the text at the bottom, the systems on the left).
+const SHOTS = {
+  rest:        { x: 768,  y: 637, fit: 1.0,   left: 0.56, top: 0.5 },       // fit 1 = the whole village, whatever the screen
+  awake:       { x: 768,  y: 625, fit: 1.12,  left: 0.55, top: 0.5 },
+  town_hall:   { x: 768,  y: 750,  zoom: 1.45, left: 0.52, top: 0.63 },     // y = where they stand: above the text
+  library:     { x: 1320, y: 815,  zoom: 1.48, left: 0.67, top: 0.65 },
+  market:      { x: 215,  y: 815,  zoom: 1.48, left: 0.4,  top: 0.65 },
+  post_office: { x: 360,  y: 1160, zoom: 1.45, left: 0.42, top: 0.65 },
+};
+const GLIDE_S = 0.55;                       // how lazy the camera is: larger = slower, more filmic
+const camera = { x: 768, y: 637, zoom: 0.7, left: 0.56, top: 0.5 };
+const speed = { x: 0, y: 0, zoom: 0, left: 0, top: 0 };
+let shot = "rest", pace = 1 / 31, cameraTime = 0;
+
+/** Where the camera wants to be now. While Jarvis is still walking to the house it keeps him in the picture. */
+function wanted() {
+  const goal = SHOTS[shot], jarvis = FIGURES.jarvis, stage = $("stage");
+  if (goal.fit) {
+    const wide = stage.clientWidth / WIDTH, high = stage.clientHeight / HEIGHT;
+    return { ...goal, zoom: goal.fit * Math.min(wide, high) / Math.max(wide, high) };
+  }
+  if (!HOUSES[shot] || working[shot] || !jarvis.target || !running) return goal;
+  const between = (a, b) => a + (b - a) * 0.4;
+  return { ...goal, x: between(jarvis.x, goal.x), y: between(jarvis.y - 60, goal.y), zoom: goal.zoom * 0.92 };
+}
+
+function moveCamera(dt) {                   // a spring without bouncing: starts softly, stops softly
+  const goal = wanted(), stiff = 2 / GLIDE_S;
+  for (const key in camera) {
+    if (CALM) { camera[key] = goal[key]; continue; }
+    const away = camera[key] - goal[key], push = (speed[key] + stiff * away) * dt, fade = 1 / (1 + stiff * dt + 0.48 * (stiff * dt) ** 2);
+    speed[key] = (speed[key] - stiff * push) * fade;
+    camera[key] = goal[key] + (away + push) * fade;
+  }
+  const stage = $("stage"), scale = Math.max(stage.clientWidth / WIDTH, stage.clientHeight / HEIGHT) * camera.zoom;
+  let top = camera.top * stage.clientHeight - camera.y * scale;
+  top = Math.min(0, Math.max(stage.clientHeight * 0.8 - HEIGHT * scale, top));   // never above the village; below it a
+                                                                                 // little: that part is dark for the text
+  village.style.transform = `translate(${camera.left * stage.clientWidth - camera.x * scale}px,${top}px) scale(${scale})`;
+}
+
+function cameraTick(time) {                 // every screen refresh: the picture itself changes 30 times per second at most
+  requestAnimationFrame(cameraTick);
+  const dt = Math.min((time - cameraTime) / 1000, 0.05);
+  cameraTime = time;
+  moveCamera(dt);
+}
+
+if (HUD) window.villageApi = {
+  ready: false,
+  play: playEvent,                          // one line of the session log
+  look(name) { shot = SHOTS[name] ? name : (AGENTS[name] || AGENTS.jarvis).house; },      // a shot, or an agent
+  pace(framesPerSecond) { pace = 1 / (framesPerSecond + 1); },
+  stay(yes) { stay = yes; },
+  busy: () => Object.values(working).some(Boolean) || queue.length > 0,
+};
+
 function fitVillage() {                     // as large as possible without cutting anything off
+  if (HUD) { village.style.width = WIDTH + "px"; return; }      // the camera does the rest
   const stage = $("stage");
   village.style.width = Math.floor(Math.min(stage.clientWidth, stage.clientHeight * WIDTH / HEIGHT)) + "px";
 }
@@ -426,7 +507,12 @@ loadImages().then(() => {
   addEventListener("resize", fitVillage);
   Object.values(FIGURES).forEach(figure => figure.live());
   requestAnimationFrame(tick);
-  if (["127.0.0.1", "localhost"].includes(location.hostname)) followJarvis();
+  if (HUD) {
+    const backdrop = document.createElement("div");
+    backdrop.id = "backdrop"; backdrop.style.backgroundImage = `url(${SPRITES.scene})`;
+    $("stage").prepend(backdrop);
+    requestAnimationFrame(cameraTick); window.villageApi.ready = true; parent.postMessage("village ready", location.origin);
+  } else if (["127.0.0.1", "localhost"].includes(location.hostname)) followJarvis();
 }).catch(error => {
   $("stage").innerHTML = '<p id="error"></p>';
   $("error").textContent = `${error.message}. Run "python build_village.py" in the Jarvis folder, then reload this page.`;

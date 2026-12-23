@@ -41,6 +41,7 @@ import sys
 import time
 
 from jarvis.brain import create_brain
+from jarvis.core import live
 from jarvis.core.chat_loop import DIM, RESET, answer, create_conversation, handle_command, start_brain
 from jarvis.core.config import load_config
 from jarvis.core.session_log import SessionLog
@@ -111,6 +112,7 @@ def keep_awake(display_on: bool):
 def say(tts, text: str) -> dict:
     """Speak a fixed sentence (greeting, goodbye) without the brain; waits until it has been played."""
     speaker = Speaker(tts)
+    speaker.on_sentence = live.say
     try:
         speaker.feed(text + " ")
         return speaker.finish()
@@ -130,6 +132,7 @@ def listen(mic: Microphone, stt, settings: dict, log: SessionLog):
         print(f"  Can't open the microphone ({error}).\n  {MIC_HINT}")
         log.log("event", f"microphone error: {error}")
         return None
+    live.tell("hearing")
     try:
         input("  listening... [Enter] stop ")
     except (KeyboardInterrupt, EOFError):
@@ -205,6 +208,7 @@ class VoiceConfirmation:
             print(f"  Speech error: {error}")
 
         heard, decision, reason, fields = self._listen()
+        live.tell("thinking")
         dim(f'  [confirm] heard "{heard}" -> {decision} ({reason})')
         self.log.log("event", "confirmation", tool=tool.name, arguments=args, heard=heard,
                      decision=decision, reason=reason, **fields)
@@ -219,6 +223,7 @@ class VoiceConfirmation:
         except Exception as error:
             print(f"  Can't open the microphone ({error}).\n  {MIC_HINT}")
             return "", "unclear", "microphone error", {}
+        live.tell("hearing", confirm=True)
         try:
             print("  listening for yes/no... [Enter] stop ", end="", flush=True)
             if not wait_for_enter(max_s):
@@ -258,6 +263,7 @@ def voice_summary(fields: dict, speech: dict | None) -> str | None:
 
 
 def main() -> None:
+    live.start("voice")
     enable_hang_dump()
     config = load_config()
     name = config["jarvis"]["name"]
@@ -306,6 +312,7 @@ def main() -> None:
         timings = {key: round(value, 2) for key, value in timings.items()}
         log.log("system", conversation.messages[0]["content"], brain=brain.name, tools=registry.names,
                 mode="voice", stt=stt.name, tts=tts.name, startup=timings)
+        live.tell("ready")
         print(f"{name} is ready in {timings['total_s']:.1f} s (brain {timings['brain_s']:.1f}, "
               f"STT {timings['stt_s']:.1f}, TTS {timings['tts_s']:.1f}, audio {timings['audio_s']:.1f}). "
               f"Enter = speak, /help = commands.  (log: logs/{log.path.name})\n")
@@ -341,6 +348,7 @@ def conversation_loop(brain, conversation, stt, tts, name: str, settings: dict, 
         else:
             heard = listen(mic, stt, settings, log)
             if heard is None:
+                live.tell("ready")
                 print()
                 continue
             user_text, heard_at, fields = heard
@@ -348,6 +356,7 @@ def conversation_loop(brain, conversation, stt, tts, name: str, settings: dict, 
 
         conversation.add_user(user_text)
         log.log("user", user_text, **fields)
+        live.tell("question", text=user_text)
         speaker = Speaker(tts)
         confirm = VoiceConfirmation(speaker, tts, mic, stt, settings, log, name)
         speech = answer(brain, conversation, registry, name, log, speaker=speaker, heard_at=heard_at,

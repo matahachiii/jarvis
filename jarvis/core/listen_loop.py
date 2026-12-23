@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from jarvis.brain import create_brain
+from jarvis.core import live
 from jarvis.core.chat_loop import DIM, RESET, answer, create_conversation, start_brain
 from jarvis.core.config import load_config
 from jarvis.core.idle import IdleTidy
@@ -206,6 +207,7 @@ class ListenConfirmation:
             print(f"  Speech error: {error}")
         s.resume()
         print("  listening for yes/no...", flush=True)
+        live.tell("hearing", confirm=True)
         heard = s.record(np.zeros(0, dtype=np.float32), max_s=s.settings["confirm_max_s"],
                          patience=False, wake_phrase=False, question=False)
         if not heard.text:
@@ -213,6 +215,7 @@ class ListenConfirmation:
         else:
             parsed = parse_confirmation(heard.text)
             decision, reason = parsed.decision, parsed.reason
+        live.tell("thinking")
         dim(f'  [confirm] heard "{heard.text}" -> {decision} ({reason})')
         s.log.log("event", "confirmation", tool=tool.name, arguments=args, heard=heard.text, decision=decision,
                   reason=reason, audio_s=heard.audio_s, stt_s=heard.stt_s)
@@ -230,6 +233,7 @@ def listen_loop(session: ListenSession, brain, conversation, tts, speaker_factor
         except KeyboardInterrupt:
             print()
             return
+        live.tell("hearing")
         dim(f'  [wake] "{verdict.text}" (p {verdict.probability:.2f}, check {verdict.stt_s:.2f} s)')
         try:
             heard = s.record(preroll, max_s=s.settings["max_question_s"], patience=True, wake_phrase=True)
@@ -238,6 +242,7 @@ def listen_loop(session: ListenSession, brain, conversation, tts, speaker_factor
                 print(f"{s.name}: {s.settings['follow_up']}")
                 say_fn(tts, s.settings["follow_up"])
                 s.resume()
+                live.tell("hearing")
                 heard = s.record(np.zeros(0, dtype=np.float32), max_s=s.settings["follow_up_s"],
                                  patience=True, wake_phrase=False)
                 question = strip_wake_phrase(heard.text)
@@ -245,18 +250,21 @@ def listen_loop(session: ListenSession, brain, conversation, tts, speaker_factor
             print()
             dim("  [recording cancelled]")
             s.log.log("event", "recording cancelled")
+            live.tell("ready")
             s.resume()
             continue
         turns += 1
         if not question:
             dim(f"  [listen] nothing heard ({heard.reason})")
             s.log.log("event", "recording ignored", reason=heard.reason, audio_s=heard.audio_s)
+            live.tell("ready")
             continue
 
         print(f"You (voice): {question}")
         conversation.add_user(question)
         fields = s.fields(heard)
         s.log.log("user", question, heard=heard.text, **fields)
+        live.tell("question", text=question)
         speaker = speaker_factory(tts)
         confirm = ListenConfirmation(s, speaker, tts, say_fn)
         speech = answer(brain, conversation, tools, s.name, s.log, speaker=speaker, heard_at=heard.stopped_at,
@@ -278,6 +286,7 @@ def listen_loop(session: ListenSession, brain, conversation, tts, speaker_factor
 
 
 def main() -> None:
+    live.start("listen")
     enable_hang_dump()
     config = load_config()
     name = config["jarvis"]["name"]
@@ -337,6 +346,7 @@ def main() -> None:
         log.log("system", conversation.messages[0]["content"], brain=brain.name, tools=registry.names,
                 mode="listen", stt=stt.name, tts=tts.name, wake=wake.detector.name, startup=timings,
                 settings=settings)
+        live.tell("ready")
         print(f"{name} is ready in {timings['total_s']:.1f} s (brain {timings['brain_s']:.1f}, "
               f"STT {timings['stt_s']:.1f}, TTS {timings['tts_s']:.1f}, wake word {timings['wake_s']:.1f}). "
               f"Say 'Hey {name}'.  (log: logs/{log.path.name})\n")
