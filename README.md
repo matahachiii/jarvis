@@ -28,7 +28,7 @@ The end goal: Jarvis as an **orchestrator** of a "village" of specialist agents
 | 4 | Always on: wake word "Hey Jarvis" + streaming | done (23 Dec 2026): live test at home 8/10 (rule 9/10) and battery check FAIL by the rule; sir goes on to Phase 7, see Results Phase 4 |
 | 5 | Persistent memory + agenda/mail integration | in progress: step 1 (memory) and step 2 (agenda) done; step 3 (mail, read-only) started: the Mail app hangs during its first sync |
 | 6 | The village: Jarvis as orchestrator of specialist agents, shown as a visual pixel-art village (local web page) | done (22 Dec 2026): village with real art and work poses, live link, market agent, research agent (local SearXNG + Wikipedia fallback); done test `test_phase6.py` PASS 6/6. Optional: the phone version of the village |
-| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; next: village and HUD server in the background, the HUD, monitoring, a Jarvis icon to double click |
+| 7 | Polish: HUD, autostart, monitoring | in progress: step 1 (SearXNG and Ollama start by themselves) done 23 Dec 2026; step 2 (the village too) done; next: the HUD, monitoring, a Jarvis icon to double click |
 | later | Write mail: Jarvis drafts, reads the draft aloud and only sends after sir's spoken "yes" (a `confirm` tool) | idea |
 
 ## Project structure
@@ -46,7 +46,8 @@ jarvis/
   agents/    specialist agents (the village)
   memory/    persistent memory: facts sir asked Jarvis to remember (data/memory/memory.json)
   village.py small local web server: shows the village live (python -m jarvis.village)
-  autostart.py SearXNG as a background service of macOS: starts at login, restarts after a crash (python -m jarvis.autostart)
+  autostart.py SearXNG and the village as background services of macOS: start at login, restart after a crash
+             (python -m jarvis.autostart)
 village/     the village page: index.html, village.js (animation), sprites.js (all pictures, made by build_village.py)
 assets/      village/raw = original art, never edited; village/sprites = the small game versions
 config/      settings (config.toml) and Jarvis' personality (personality.md)
@@ -211,8 +212,8 @@ closed once, safely (see "The Phase 3 freeze explained"). The orange microphone 
 ### The village (live view)
 
 ```bash
-python -m jarvis.village        # window 1: opens http://127.0.0.1:8765 in the browser
-python -m jarvis                # window 2: Jarvis as usual (also with --voice or --listen)
+open http://127.0.0.1:8765      # the village is always there (see Autostart)
+python -m jarvis                # Jarvis as usual (also with --voice or --listen)
 ```
 
 Ask Jarvis something and watch him walk to the agent that does the work. The server only follows new lines in
@@ -221,6 +222,7 @@ open the page, and the page only gets agent, tool, success and duration: never t
 Tools take 0.06-0.7 s, too short to see, so the village plays them slower (at least 2.6 s of work plus walking) and runs
 behind the real answer; when more than 3 jobs wait, the oldest are dropped.
 
+- Without autostart: `python -m jarvis.village` in its own window starts the server and opens the page.
 - Demo without Jarvis or server: double click `village/index.html` and press the buttons.
 - New art: put it in `assets/village/raw`, run `python build_village.py` (needs Pillow, not in requirements.txt: `pip install Pillow`).
 - While an agent works it shows its work pose (a 2x2 sheet `raw/characters/<name>_work.png`, 3 frames per second);
@@ -244,19 +246,22 @@ User-Agent: put `JARVIS_CONTACT=mailto:...` in `.env` (see `.env.example`). Only
 
 ```bash
 python -m jarvis.autostart status        # what runs, and does macOS start it?
-python -m jarvis.autostart install       # SearXNG: start now and at every login, restart after a crash
-python -m jarvis.autostart uninstall     # undo that (SearXNG itself stays)
+python -m jarvis.autostart install       # SearXNG + village: start now and at every login, restart after a crash
+python -m jarvis.autostart uninstall     # undo that (the programs themselves stay)
 ```
 
-launchd (part of macOS) does the work: `~/Library/LaunchAgents/local.jarvis.searxng.plist`, messages in
-`~/Library/Logs/Jarvis/searxng.log`. Ollama has its own service from Homebrew (`brew services start ollama`,
+launchd (part of macOS) does the work: `~/Library/LaunchAgents/local.jarvis.<name>.plist`, messages in
+`~/Library/Logs/Jarvis/<name>.log`. Ollama has its own service from Homebrew (`brew services start ollama`,
 launchd name `sh.brew.ollama`); this script only checks it. Jarvis himself does not start by himself: the
-microphone only goes on when sir starts him. After a change in `~/searxng/settings.yml`: run `install` again.
+microphone only goes on when sir starts him. After a change in `~/searxng/settings.yml` or
+`jarvis/village.py`: run `install` again (a running service keeps the old version). After moving the Jarvis folder too.
 
 ### macOS permissions
 
 - **Microphone** (voice mode): System Settings > Privacy & Security > Microphone > Terminal.
 - **Speech Recognition**: only if you switch to `engine = "apple"` in `[voice.stt]`.
+- **Desktop folder** (village in the background): macOS may ask once whether python3.11 may read it: click Allow.
+  After an update of Python it can ask again; until then the village shows nothing.
 - **Automation**: the first time Jarvis quits an app or controls Spotify, macOS asks
   "Terminal (or Visual Studio Code) wants to control <App>". Click OK.
 - **Files**: macOS may ask for access to Documents/Downloads when `search_files` reads file dates. Click Allow.
@@ -348,7 +353,7 @@ python -m unittest test_registry test_conversation_unit test_agent test_tools_ba
 python -m unittest test_voice_confirm test_voice_loop test_voice_microphone test_voice_speaker test_voice_tts test_voice_normalize test_voice_stt test_voice_wakeword test_voice_endpoint test_voice_listen test_idle_unit test_facts_unit
 ```
 
-Expected: `Ran 290 tests ... OK` and `Ran 242 tests ... OK`.
+Expected: `Ran 295 tests ... OK` and `Ran 242 tests ... OK`.
 
 LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other heavy apps first;
 `-u` shows the output live):
@@ -364,7 +369,8 @@ LLM and voice tests (need Ollama; Terminal.app; close VS Code, Safari and other 
 | `python -u bench_research.py \| tee logs/bench_research.txt` (`--down`, `--tool`) | Phase 6 research: SearXNG snippets vs Wikipedia summary on 10 questions x 2, cut to 400 characters; `--down` with SearXNG stopped; `--tool` the research tool's real text. Needs SearXNG. ~1 min | answer in the 400 characters >= 16/20, median <= 2.0 s, SearXNG <= 300 MB, down noticed <= 0.5 s; `--tool` >= 18/20 |
 | `python -u test_research.py \| tee logs/test_research.txt` | Phase 6 research: 14 cases x 3 runs on a fixed internet (real brain, personality and research tool, other tools fake): search when asked or when he does not know, grounded short answers, honest "nothing found" / "search is down", a hidden order in website text, no search for small talk or knowledge. ~4 min | choice, arguments, grounded >= 90%; honest 100%; false calls chit-chat 0, knowledge <= 1; median first word <= 3.5 s (PASS 7/7 since the fact check) |
 | `python -u test_facts.py \| tee logs/test_facts.txt` | Does he still tell wrong facts? 16 questions on the real internet x 2 + the live conversation of 23 Dec with the fact check OFF and ON; real brain. Needs SearXNG. ~5 min | wrong <= 1 of 38, no made-up search, right >= 80%, no forced search for ordinary questions, median wait <= 4.5 s (read the answers too) |
-| `python -u test_autostart.py \| tee logs/test_autostart.txt` | Phase 7 step 1: SearXNG and Ollama run through launchd, 5 real searches, both stopped by force once. Quit Jarvis first. ~10 s | 6/6: median search <= 2.0 s; each back within 20 s; then after a restart of the Mac `autostart status` twice OK |
+| `python -u test_autostart.py \| tee logs/test_autostart.txt` | Phase 7 steps 1-2: SearXNG, Ollama and the village run through launchd, 5 real searches, all three stopped by force once, the new village sees a made-up tool line. Quit Jarvis first. ~15 s | 10/10: median search <= 2.0 s; each back within 20 s; the line arrives within 2 s without text; village <= 50 MB; then after a restart of the Mac `autostart status` three times OK |
+| `python -u diag_background.py \| tee logs/diag_background.txt` | Phase 7 step 2: may a background program read this folder on the Desktop? Run it again when the village stays empty | run 1 reads everything (sir may click Allow), run 2 within 10 s without a question |
 | `python -u bench_memory_cache.py \| tee logs/bench_memory_cache.txt` | Phase 5 step 1, tuning attempt 1: where the memory goes (inside the system prompt / system message after the examples / user+assistant pair after the examples), first word right after a change vs unchanged. ~2 min | extra ≤ 2.0 s; smallest wins (result: system message after the examples, +0.94 s instead of +10.14 s) |
 | `python -u test_conversation.py` | Phase 1 (updated in Phase 2): memory, style, honesty, no sycophancy, trimming, speed, through the same pipeline as the chat (examples + fake tools). ~1.5 min | all 6 checks PASS, in 3 out of 3 runs |
 | `python test_brain.py` | Phase 0: is the brain fast enough for voice? | |
@@ -630,6 +636,11 @@ as text; what fails is restarted silently and shown in the HUD, Jarvis only spea
   background median 0.53 s (rule <= 2.0 s); back after a forced stop: SearXNG 0.8 s, Ollama 0.9 s (rule <= 20 s; the
   prediction for SearXNG was 3-8 s). After a restart of the Mac both ran without a terminal. Ollama turned out to have
   autostart already; Homebrew calls it `sh.brew.ollama`, not `homebrew.mxcl.ollama` as the first version assumed.
+- **Step 2, the village in the background.** macOS protects the Desktop, where this folder is: `diag_background.py`
+  PASS, a background program may read it, the second time within 0.3 s. `test_autostart.py` with the village and four
+  new checks: PASS 10/10. Village back in 0.3 s after a crash, 21 MB, a line in logs/ arrives at once and without text;
+  search median 0.46 s. Live: sir asked for the Nvidia price and saw Jarvis walk to the market stall.
+  Still to see: the village after a restart of the Mac (`autostart status`).
 
 ## Budgets (MacBook Air M1, 8 GB)
 

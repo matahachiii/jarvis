@@ -1,8 +1,9 @@
 """
-Unit tests for Phase 7 step 1: jarvis/autostart.py.
+Unit tests for Phase 7 steps 1-2: jarvis/autostart.py.
 
   - the plist: right program, folder, settings; starts at login, restarts, not slowed down, no log on the Desktop
-  - install: refuses when SearXNG is missing or still runs in a terminal; replaces an old one; leaves nothing half
+  - install: refuses when the program is missing or still runs in a terminal; replaces an old one; leaves nothing half
+  - main: SearXNG and the village, one that fails does not stop the other, Ollama is never touched
   - uninstall, status, and reading the pid from launchctl
 
 A fake launchctl and a temporary home folder: nothing on this Mac is started, stopped or changed.
@@ -21,7 +22,8 @@ from pathlib import Path
 from unittest import mock
 
 from jarvis import autostart
-from jarvis.autostart import OLLAMA, SEARXNG, Service
+from jarvis.autostart import OLLAMA, SEARXNG, VILLAGE, Service
+from jarvis.core.config import PROJECT_ROOT
 
 PRINTED = "gui/501/x = {{\n\tactive count = 1\n\tstate = running\n\n\tpid = {pid}\n\timmediate reason = speculative\n}}"
 
@@ -85,32 +87,46 @@ class Base(unittest.TestCase):
 
 class TestPlist(Base):
     def test_program(self):
-        p = autostart.searxng_plist(Path("/Users/x"))
+        p = autostart.plist_for(SEARXNG, Path("/Users/x"))
+        self.assertEqual(p["Label"], "local.jarvis.searxng")
         self.assertEqual(p["ProgramArguments"], ["/Users/x/searxng/venv/bin/python", "-m", "searx.webapp"])
         self.assertEqual(p["WorkingDirectory"], "/Users/x/searxng/searxng-src")
         self.assertEqual(p["EnvironmentVariables"]["SEARXNG_SETTINGS_PATH"], "/Users/x/searxng/settings.yml")
 
+    def test_village_program(self):
+        p = autostart.plist_for(VILLAGE, Path("/Users/x"))
+        self.assertEqual(p["Label"], "local.jarvis.village")
+        self.assertEqual(p["ProgramArguments"], [str(PROJECT_ROOT / ".venv/bin/python"), "-m", "jarvis.village",
+                                                 "--no-browser"])         # no new tab at every login
+        self.assertEqual(p["WorkingDirectory"], str(PROJECT_ROOT))
+        self.assertEqual((VILLAGE.port, VILLAGE.check_path), (8765, "/events"))
+
     def test_behaviour(self):
-        p = autostart.searxng_plist(Path("/Users/x"))
-        self.assertIs(p["RunAtLoad"], True)
-        self.assertIs(p["KeepAlive"], True)
-        self.assertEqual(p["ProcessType"], "Interactive")
-        for key in ("StandardOutPath", "StandardErrorPath"):
-            self.assertEqual(p[key], "/Users/x/Library/Logs/Jarvis/searxng.log")
+        for service, log in ((SEARXNG, "searxng.log"), (VILLAGE, "village.log")):
+            p = autostart.plist_for(service, Path("/Users/x"))
+            self.assertIs(p["RunAtLoad"], True)
+            self.assertIs(p["KeepAlive"], True)
+            self.assertEqual(p["ProcessType"], "Interactive")
+            for key in ("StandardOutPath", "StandardErrorPath"):
+                self.assertEqual(p[key], "/Users/x/Library/Logs/Jarvis/" + log)
+
+    def test_ollama_is_not_ours(self):
+        with self.assertRaises(ValueError):
+            autostart.plist_for(OLLAMA, Path("/Users/x"))
 
 
 class TestInstall(Base):
     def test_fresh(self):
         self.make_searxng()
-        done, text = self.run_quiet(autostart.install, self.home)
+        done, text = self.run_quiet(autostart.install, SEARXNG, self.home)
         self.assertTrue(done)
-        self.assertEqual(plistlib.loads(self.path.read_bytes()), autostart.searxng_plist(self.home))
+        self.assertEqual(plistlib.loads(self.path.read_bytes()), autostart.plist_for(SEARXNG, self.home))
         self.assertEqual(self.launchd.did("bootstrap"), [("bootstrap", autostart.domain(), str(self.path))])
         self.assertTrue((self.home / "Library" / "Logs" / "Jarvis").is_dir())
         self.assertIn("starts by itself", text)
 
     def test_searxng_missing(self):
-        done, text = self.run_quiet(autostart.install, self.home)
+        done, text = self.run_quiet(autostart.install, SEARXNG, self.home)
         self.assertFalse(done)
         self.assertIn("settings.yml", text)
         self.assertFalse(self.path.exists())
@@ -119,7 +135,7 @@ class TestInstall(Base):
     def test_still_in_a_terminal(self):
         self.make_searxng()
         self.busy = True
-        done, text = self.run_quiet(autostart.install, self.home)
+        done, text = self.run_quiet(autostart.install, SEARXNG, self.home)
         self.assertFalse(done)
         self.assertIn("Control+C", text)
         self.assertFalse(self.path.exists())
@@ -128,20 +144,20 @@ class TestInstall(Base):
     def test_again_replaces_the_old_one(self):
         self.make_searxng()
         self.launchd = FakeLaunchd(loaded=[SEARXNG.label])
-        self.assertTrue(self.run_quiet(autostart.install, self.home)[0])
+        self.assertTrue(self.run_quiet(autostart.install, SEARXNG, self.home)[0])
         order = [call[0] for call in self.launchd.calls if call[0] != "print"]
         self.assertEqual(order, ["bootout", "bootstrap"])
 
     def test_old_one_does_not_stop(self):
         self.make_searxng()
         self.launchd = FakeLaunchd(loaded=[SEARXNG.label], stuck=True)
-        self.assertFalse(self.run_quiet(autostart.install, self.home)[0])
+        self.assertFalse(self.run_quiet(autostart.install, SEARXNG, self.home)[0])
         self.assertEqual(self.launchd.did("bootstrap"), [])
 
     def test_refused_leaves_nothing(self):
         self.make_searxng()
         self.launchd = FakeLaunchd(refuse=True)
-        done, text = self.run_quiet(autostart.install, self.home)
+        done, text = self.run_quiet(autostart.install, SEARXNG, self.home)
         self.assertFalse(done)
         self.assertIn("Input/output error", text)
         self.assertFalse(self.path.exists())
@@ -149,9 +165,48 @@ class TestInstall(Base):
     def test_never_answers(self):
         self.make_searxng()
         self.alive = False
-        done, text = self.run_quiet(autostart.install, self.home)
+        done, text = self.run_quiet(autostart.install, SEARXNG, self.home)
         self.assertFalse(done)
         self.assertIn("searxng.log", text)
+
+
+class TestMain(Base):
+    def setUp(self):
+        super().setUp()
+        project = self.home / "Jarvis"
+        (project / ".venv" / "bin").mkdir(parents=True)
+        (project / ".venv" / "bin" / "python").touch()
+        for target, name, fake in ((autostart, "PROJECT_ROOT", project), (autostart.Path, "home", lambda: self.home)):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.launchd = FakeLaunchd(loaded=[OLLAMA.label])
+
+    def plists(self):
+        return sorted(path.name for path in self.path.parent.glob("*"))
+
+    def test_install_and_uninstall_all(self):
+        self.make_searxng()
+        code, text = self.run_quiet(autostart.main, ["install"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.plists(), ["local.jarvis.searxng.plist", "local.jarvis.village.plist"])
+        self.assertEqual(text.count("  OK "), 3)
+        self.assertEqual(self.run_quiet(autostart.main, ["uninstall"])[0], 0)
+        self.assertEqual(self.plists(), [])
+        self.assertEqual(list(self.launchd.loaded), [OLLAMA.label])
+        self.assertNotIn(OLLAMA.label, str(self.launchd.did("bootout") + self.launchd.did("bootstrap")))
+
+    def test_installed_but_ollama_is_off(self):
+        self.make_searxng()
+        self.launchd = FakeLaunchd()
+        code, text = self.run_quiet(autostart.main, ["install"])
+        self.assertEqual((code, text.count("  OK "), text.count("  -- ")), (1, 2, 1))
+
+    def test_one_fails_the_other_still_runs(self):
+        code, text = self.run_quiet(autostart.main, ["install"])          # SearXNG is missing
+        self.assertEqual(code, 1)
+        self.assertIn("SearXNG is not where I expect it", text)
+        self.assertEqual(self.plists(), ["local.jarvis.village.plist"])
 
 
 class TestUninstall(Base):
@@ -159,12 +214,12 @@ class TestUninstall(Base):
         self.path.parent.mkdir(parents=True)
         self.path.touch()
         self.launchd = FakeLaunchd(loaded=[SEARXNG.label, OLLAMA.label])
-        self.assertTrue(self.run_quiet(autostart.uninstall, self.home)[0])
+        self.assertTrue(self.run_quiet(autostart.uninstall, SEARXNG, self.home)[0])
         self.assertFalse(self.path.exists())
         self.assertEqual(list(self.launchd.loaded), [OLLAMA.label])       # never touches Ollama
 
     def test_nothing_installed(self):
-        self.assertTrue(self.run_quiet(autostart.uninstall, self.home)[0])
+        self.assertTrue(self.run_quiet(autostart.uninstall, SEARXNG, self.home)[0])
         self.assertEqual(self.launchd.did("bootout"), [])
 
 
@@ -188,13 +243,13 @@ class TestStatus(Base):
 
     def test_all_must_be_good(self):
         self.assertEqual(OLLAMA.label, "sh.brew.ollama")                  # as on sir's Mac, 23 Dec 2026
-        self.launchd = FakeLaunchd(loaded=[SEARXNG.label])                # the first one bad, the last one good
+        self.launchd = FakeLaunchd(loaded=[SEARXNG.label, VILLAGE.label])   # the first one bad, the last one good
         self.assertFalse(self.run_quiet(autostart.status)[0])
         self.alive = False
         good, text = self.run_quiet(autostart.status)
         self.assertFalse(good)
         self.assertIn("brew services start ollama", text)
-        self.launchd, self.alive = FakeLaunchd(loaded=[SEARXNG.label, OLLAMA.label]), True
+        self.launchd, self.alive = FakeLaunchd(loaded=[SEARXNG.label, OLLAMA.label, VILLAGE.label]), True
         self.assertTrue(self.run_quiet(autostart.status)[0])
 
 
